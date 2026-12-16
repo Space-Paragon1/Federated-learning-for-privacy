@@ -1,6 +1,4 @@
-.git
-.venv
-.claude
+.*
 **/__pycache__
 *.egg-info
 .pytest_cache
