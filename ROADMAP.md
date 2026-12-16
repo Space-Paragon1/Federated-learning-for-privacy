@@ -35,28 +35,28 @@ library.
 
 Goal: every number in the README is defensible.
 
-- [ ] **Exact privacy accounting.** RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tighter RDP→(ε,δ) conversion (Balle et al. 2020). Unit tests cross-validate against Google `dp-accounting`.
-- [ ] **Correct DP-FedAvg** (McMahan et al. 2018): Poisson client sampling, per-client L2 clipping, Gaussian noise on the *sum*, fixed-denominator average. Document the privacy unit (school-level).
-- [ ] **Evaluation overhaul:** per-client train/val/test splits; AUROC, AUPRC and Brier score; decision threshold picked on validation data by **federated confusion-count aggregation** (clients share only counts); per-school fairness on AUROC and F1.
-- [ ] **Federated standardization** from per-client sufficient statistics instead of pooled raw data.
-- [ ] **Multi-seed experiments** with 95% confidence intervals.
-- [ ] **Installable `fedpriv` package** with a `fedpriv` CLI, one config schema that the CLI actually reads, and the duplication removed.
-- [ ] **Tooling:** `pyproject.toml`, ruff, pytest-cov, GitHub Actions CI (Python 3.10–3.12), pre-commit, Makefile.
+- [x] **Exact privacy accounting.** RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tighter RDP→(ε,δ) conversion (Balle et al. 2020). Unit tests cross-validate against Google `dp-accounting`.
+- [x] **Correct DP-FedAvg** (McMahan et al. 2018): Poisson client sampling, per-client L2 clipping, Gaussian noise on the *sum*, fixed-denominator average. Document the privacy unit (school-level).
+- [x] **Evaluation overhaul:** per-client train/val/test splits; AUROC, AUPRC and Brier score; decision threshold picked on validation data by **federated confusion-count aggregation** (clients share only counts); per-school fairness on AUROC and F1.
+- [x] **Federated standardization** from per-client sufficient statistics instead of pooled raw data.
+- [x] **Multi-seed experiments** with 95% confidence intervals.
+- [x] **Installable `fedpriv` package** with a `fedpriv` CLI, one config schema that the CLI actually reads, and the duplication removed.
+- [x] **Tooling:** `pyproject.toml`, ruff, pytest-cov, GitHub Actions CI (Python 3.10–3.12), pre-commit, Makefile.
 
 ## Phase 2: Attacks that measure something, defenses that get tested
 
 - [ ] **Byzantine attack suite:** sign-flip, scaling/model replacement, Gaussian noise, label flipping, and "A Little Is Enough" (Baruch et al. 2019), run as an attack × aggregator matrix. Add Multi-Krum and norm-bounding defenses.
 - [ ] **LiRA membership inference** (Carlini et al. 2022) with shadow models, reporting TPR at FPR = 0.1% and 1%.
 - [ ] **Privacy auditing with canaries:** an empirical ε lower bound next to the accountant's upper bound (Jagielski et al. 2020; Steinke, Nasr & Jagielski 2023).
-- [ ] **Student-level DP:** local DP-SGD with per-example clipping, with ε reported for both privacy units.
-- [ ] **Real secure aggregation** (Bonawitz et al. 2017): fixed-point encoding in ℤ/2³²ℤ, X25519 key agreement feeding PRG masks, and Shamir secret sharing to recover from dropouts. Wired into the training loop and tested for bit-exactness.
-- [ ] **Realistic gradient inversion:** attack the update a client actually uploads (FedSGD vs multi-step FedAvg, batch size sweep).
+- [x] **Student-level DP:** local DP-SGD with per-example clipping, with ε reported for both privacy units.
+- [x] **Real secure aggregation** (Bonawitz et al. 2017): fixed-point encoding in ℤ/2⁶⁴ℤ (ℤ/2³²ℤ optional), X25519 key agreement feeding PRG masks, and Shamir secret sharing to recover from dropouts. Wired into the training loop and tested for bit-exactness.
+- [x] **Realistic gradient inversion:** attack the update a client actually uploads (FedSGD vs multi-step FedAvg, batch size sweep).
 
 ## Phase 3: Real data, stronger models, modern algorithms
 
 - [ ] **Real dataset:** OULAD (Open University Learning Analytics, 32,593 students, CC-BY 4.0), using course presentations as natural clients. Optionally UCI Student Performance (2 schools).
-- [ ] **Synthetic generator v2** with tunable heterogeneity: Dirichlet label skew, quantity skew, covariate and concept shift, plus a nonlinear signal.
-- [ ] **Model abstraction:** logistic regression and an MLP behind one interface (flat parameter vectors, per-example gradients).
+- [x] **Synthetic generator v2** with tunable heterogeneity: Dirichlet label skew, quantity skew, covariate and concept shift, plus a nonlinear signal.
+- [x] **Model abstraction:** logistic regression and an MLP behind one interface (flat parameter vectors, per-example gradients).
 - [ ] **Modern FL algorithms:** FedAvgM, FedAdam and FedYogi server optimizers (Reddi et al. 2021), SCAFFOLD, Ditto personalization, q-FFL fair aggregation.
 - [ ] **Subgroup fairness:** equal-opportunity and calibration gaps across student demographics, and how DP widens them.
 

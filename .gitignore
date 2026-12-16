@@ -39,12 +39,10 @@ logs/
 runs/
 wandb/
 
-# Plots / figures
-figures/
+# Plots / figures (published README figures live in docs/results/figures/)
 plots/
-*.png
+/results/figures/
 *.jpg
-*.svg
 *.pdf
 
 # =========================
@@ -52,6 +50,8 @@ plots/
 # =========================
 # Generated or intermediate data (keep generator scripts only)
 data/**/students.csv
+data/**/meta.json
+data/raw/
 data/**/processed/
 data/**/splits/
 data/**/cache/
@@ -104,6 +104,7 @@ htmlcov/
 pytest_cache/
 .pytest_cache/
 
-# Dashboard / experiment outputs
-results/experiment_results.json
-results/dashboard.html
+# Experiment outputs (the committed reference run lives in docs/results/)
+/results/
+.ruff_cache/
+.hypothesis/

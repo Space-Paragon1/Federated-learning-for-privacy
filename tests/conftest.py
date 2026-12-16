@@ -1,56 +1,33 @@
-"""pytest fixtures shared across all test modules."""
+"""Shared pytest fixtures."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
+import pandas as pd
 import pytest
 
-# Add project root to path so all imports resolve
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from fedpriv.data.dataset import FederatedDataset, federated_standardize, split_by_client
+from fedpriv.data.synthetic import FEATURES, SyntheticConfig, generate
 
-from clients.local_train import LRParams
-
-
-# ── random seed fixture ───────────────────────────────────────────────────────
 
 @pytest.fixture
 def rng() -> np.random.Generator:
     return np.random.default_rng(42)
 
 
-# ── tiny dataset fixtures ─────────────────────────────────────────────────────
-
 @pytest.fixture
-def small_dataset(rng) -> tuple:
-    """100 samples, 8 features, binary labels — deterministic."""
-    n, d = 100, 8
-    x = rng.normal(0, 1, (n, d))
-    w_true = rng.normal(0, 1, d)
-    logits = x @ w_true
-    y = (1.0 / (1.0 + np.exp(-logits)) > 0.5).astype(float)
+def small_xy(rng) -> tuple[np.ndarray, np.ndarray]:
+    """200 linearly separable-ish samples with 8 features."""
+    x = rng.normal(size=(200, 8))
+    w = rng.normal(size=8)
+    y = (x @ w + 0.3 * rng.normal(size=200) > 0).astype(float)
     return x, y
 
 
-@pytest.fixture
-def multi_client_dataset(rng) -> dict:
-    """5 clients, 50 samples each, 8 features."""
-    clients = {}
-    for cid in range(5):
-        x = rng.normal(cid * 0.5, 1, (50, 8))   # slight distribution shift
-        y = (rng.random(50) > 0.6).astype(float)
-        clients[cid] = (x, y)
-    return clients
+@pytest.fixture(scope="session")
+def small_df() -> pd.DataFrame:
+    return generate(SyntheticConfig(n_clients=6, students_per_client=120, seed=3))
 
 
-# ── model fixtures ────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def zero_params() -> LRParams:
-    return LRParams(w=np.zeros(8), b=0.0)
-
-
-@pytest.fixture
-def small_params(rng) -> LRParams:
-    return LRParams(w=rng.normal(0, 0.1, 8), b=float(rng.normal()))
+@pytest.fixture(scope="session")
+def small_ds(small_df) -> FederatedDataset:
+    return federated_standardize(split_by_client(small_df, FEATURES, seed=0))

@@ -1,15 +1,18 @@
-# FedAvg baseline configuration
+# FedAvg baseline (no differential privacy).
+# Every key mirrors fedpriv.fl.trainer.FLConfig; unknown keys raise an error.
+# Run:  fedpriv train --config configs/fedavg.yaml
 rounds: 30
-client_frac: 0.5
-dropout: 0.0
-local_steps: 200
-lr: 0.05
-l2: 0.001
+client_frac: 0.5          # fraction of schools sampled per round
+sampling: fixed           # fixed | poisson
+dropout: 0.0              # probability a sampled school fails to report back
+aggregator: fedavg        # fedavg | coord_median | trimmed_mean | krum | multi_krum | norm_bounded
+weighted: true            # weight schools by number of local training records
+server_lr: 1.0
+model: logreg
 seed: 42
-aggregator: fedavg   # options: fedavg | krum | trimmed_mean | coord_median
-
-dp:
-  enabled: false
-  noise_multiplier: 0.0
-  max_grad_norm: 1.0
-  target_delta: 1.0e-5
+local:
+  steps: 200
+  lr: 0.05
+  l2: 0.001
+  batch_size: null        # null = full-batch gradient descent
+  fedprox_mu: 0.0

@@ -1,0 +1,7 @@
+# QSGD-compressed uploads, Alistarh et al. (2017): (bits + sign) per coordinate.
+rounds: 30
+client_frac: 0.5
+seed: 42
+compression:
+  enabled: true
+  bits: 4

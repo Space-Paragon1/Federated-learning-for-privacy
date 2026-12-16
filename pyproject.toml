@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fedpriv"
+version = "0.2.0"
+description = "Privacy-preserving federated learning for student retention prediction: DP-FedAvg with exact RDP accounting, secure aggregation, Byzantine robustness, and privacy auditing."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Alex Umeasalugo" }]
+keywords = ["federated-learning", "differential-privacy", "secure-aggregation", "privacy-auditing", "education"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Security :: Cryptography",
+]
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.10",
+    "pyyaml>=6.0",
+    "cryptography>=41.0",
+]
+
+[project.optional-dependencies]
+viz = ["matplotlib>=3.7", "plotly>=5.18"]
+dev = [
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+    "hypothesis>=6.90",
+    "ruff>=0.5",
+    "dp-accounting>=0.4",
+    "matplotlib>=3.7",
+    "plotly>=5.18",
+]
+
+[project.scripts]
+fedpriv = "fedpriv.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fedpriv*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["slow: end-to-end tests that train full models (deselect with -m 'not slow')"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source = ["fedpriv"]
+omit = ["fedpriv/viz/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "NPY"]
+ignore = ["E501", "B905", "SIM108"]
+
+[tool.ruff.lint.per-file-ignores]
+"fedpriv/viz/*" = ["E402", "B007", "SIM102"]

@@ -1,0 +1,268 @@
+"""Multi-seed experiment suite.
+
+Every configuration is run over several seeds (each seed re-splits every
+school's data and re-initialises training), and results are reported as
+mean ± 95% confidence-interval half-width. Results go to
+``results/experiment_results.json`` and a Markdown summary to
+``results/summary.md``.
+
+Usage::
+
+    fedpriv experiment                 # full suite, 5 seeds
+    fedpriv experiment --quick         # 2 seeds, smaller sweeps (CI smoke test)
+    fedpriv experiment --only fedavg dp_sweep
+"""
+from __future__ import annotations
+
+import copy
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from fedpriv.attacks.gradient_inversion import leakage_sweep
+from fedpriv.attacks.membership_inference import loss_threshold_attack
+from fedpriv.data.dataset import FederatedDataset, load_dataset
+from fedpriv.experiments.centralized import run_centralized
+from fedpriv.fl.trainer import FLConfig, run_federated
+from fedpriv.metrics.personalization import evaluate_personalization
+from fedpriv.metrics.stats import average_rounds, mean_ci, summarize_dicts
+from fedpriv.utils import dump_json, run_metadata
+
+
+@dataclass
+class Context:
+    seeds: list[int]
+    rounds: int
+    quick: bool
+    data: Path | None
+    results: dict = field(default_factory=dict)
+    _cache: dict = field(default_factory=dict)
+
+    def dataset(self, seed: int) -> FederatedDataset:
+        if seed not in self._cache:
+            self._cache[seed] = load_dataset(self.data, seed=seed)
+        return self._cache[seed]
+
+    def config(self, seed: int, **overrides) -> FLConfig:
+        cfg = FLConfig(rounds=self.rounds, seed=seed)
+        for key, value in overrides.items():
+            obj = cfg
+            *parents, leaf = key.split("__")
+            for p in parents:
+                obj = getattr(obj, p)
+            setattr(obj, leaf, copy.deepcopy(value))
+        return cfg
+
+
+def _mia(model, theta, ds: FederatedDataset, seed: int) -> dict:
+    x_in, y_in = ds.pooled("train")
+    x_out, y_out = ds.pooled("test")
+    rng = np.random.default_rng(seed + 999)
+    return loss_threshold_attack(model, theta, x_in, y_in, x_out, y_out, rng).to_dict()
+
+
+def _aggregate_runs(runs: list[dict]) -> dict:
+    finals = [r["final"] for r in runs]
+    means, cis = summarize_dicts(finals)
+    out = {
+        "config": runs[0]["config"],
+        "n_seeds": len(runs),
+        "final": means,
+        "final_ci": cis,
+        "per_round": average_rounds([r["per_round"] for r in runs]),
+        "privacy": runs[0]["privacy"],
+        "system": {**runs[0]["system"],
+                   **summarize_dicts([{k: v for k, v in r["system"].items()
+                                       if not isinstance(v, list)} for r in runs])[0]},
+        "subgroups": runs[0].get("subgroups", {}),
+    }
+    if all("mia" in r for r in runs):
+        out["mia"], out["mia_ci"] = summarize_dicts([r["mia"] for r in runs])
+    return out
+
+
+def run_seeds(ctx: Context, make_cfg: Callable[[int], FLConfig], mia: bool = False,
+              attacker_factory: Callable | None = None, keep: bool = False) -> dict:
+    runs, raw = [], []
+    for seed in ctx.seeds:
+        ds = ctx.dataset(seed)
+        attacker = attacker_factory(ds, seed) if attacker_factory else None
+        res = run_federated(ds, make_cfg(seed), attacker=attacker)
+        entry = res.to_dict()
+        if mia:
+            from fedpriv.models import build_model
+
+            model = build_model(res.config["model"], ds.n_features, **res.config["model_kwargs"])
+            entry["mia"] = _mia(model, res.theta, ds, seed)
+        runs.append(entry)
+        raw.append(res)
+    out = _aggregate_runs(runs)
+    if keep:
+        out["_runs"] = raw
+    return out
+
+
+def _fmt(means: dict, cis: dict, key: str) -> str:
+    return f"{means[key]:.3f} ± {cis.get(key, 0.0):.3f}"
+
+
+# --------------------------------------------------------------------------- experiments
+
+def exp_centralized(ctx: Context) -> None:
+    runs = []
+    for seed in ctx.seeds:
+        ds = ctx.dataset(seed)
+        res = run_centralized(ds, seed=seed)
+        runs.append({**res, "mia": _mia(res["_model"], res["_theta"], ds, seed)})
+    means, cis = summarize_dicts([r["final"] for r in runs])
+    mia, _ = summarize_dicts([r["mia"] for r in runs])
+    ctx.results["centralized"] = {"final": means, "final_ci": cis, "mia": mia,
+                                  "subgroups": runs[0]["subgroups"]}
+    print(f"  centralized   AUROC {_fmt(means, cis, 'auroc')}   F1 {_fmt(means, cis, 'f1')}")
+
+
+def exp_fedavg(ctx: Context) -> None:
+    res = run_seeds(ctx, lambda s: ctx.config(s), mia=True, keep=True)
+    ctx.results["_fedavg_runs"] = res.pop("_runs")
+    ctx.results["fedavg"] = res
+    m, c = res["final"], res["final_ci"]
+    print(f"  fedavg        AUROC {_fmt(m, c, 'auroc')}   F1 {_fmt(m, c, 'f1')}   "
+          f"worst-school F1 {_fmt(m, c, 'worst_f1')}")
+
+
+def exp_dp_sweep(ctx: Context) -> None:
+    targets = [8.0, 2.0, 1.0] if ctx.quick else [16.0, 8.0, 4.0, 2.0, 1.0, 0.5]
+    sweep = []
+    for eps in targets:
+        res = run_seeds(ctx, lambda s, e=eps: ctx.config(
+            s, dp__enabled=True, dp__target_epsilon=e, dp__clip_norm=1.0), mia=True)
+        sweep.append(res)
+        pr, m, c = res["privacy"], res["final"], res["final_ci"]
+        print(f"  DP ε={pr['epsilon']:5.2f} (σ={pr['noise_multiplier']:.2f})  "
+              f"AUROC {_fmt(m, c, 'auroc')}   F1 {_fmt(m, c, 'f1')}")
+    ctx.results["dp_fedavg_sweep"] = sweep
+
+
+def exp_robust(ctx: Context) -> None:
+    out = {}
+    for method in ["fedavg", "coord_median", "trimmed_mean", "krum", "multi_krum", "norm_bounded"]:
+        res = run_seeds(ctx, lambda s, m=method: ctx.config(s, aggregator=m, dropout=0.1))
+        out[method] = res
+        print(f"  {method:13s} AUROC {_fmt(res['final'], res['final_ci'], 'auroc')}   "
+              f"worst-school F1 {_fmt(res['final'], res['final_ci'], 'worst_f1')}")
+    ctx.results["robust_aggregation"] = out
+
+
+def exp_fedprox(ctx: Context) -> None:
+    mus = [0.01, 0.1] if ctx.quick else [0.001, 0.01, 0.05, 0.1, 0.5]
+    sweep = []
+    for mu in mus:
+        res = run_seeds(ctx, lambda s, m=mu: ctx.config(s, local__fedprox_mu=m))
+        sweep.append(res)
+        print(f"  FedProx μ={mu:<6} AUROC {_fmt(res['final'], res['final_ci'], 'auroc')}   "
+              f"worst-school F1 {_fmt(res['final'], res['final_ci'], 'worst_f1')}")
+    ctx.results["fedprox_sweep"] = sweep
+
+
+def exp_compression(ctx: Context) -> None:
+    bits_list = [2, 4] if ctx.quick else [1, 2, 4, 8]
+    baseline = ctx.results.get("fedavg", {}).get("system", {}).get("total_upload_bytes")
+    sweep = []
+    for bits in bits_list:
+        res = run_seeds(ctx, lambda s, b=bits: ctx.config(
+            s, compression__enabled=True, compression__bits=b))
+        sweep.append(res)
+        up = res["system"]["total_upload_bytes"]
+        saving = f"   upload saving {1 - up / baseline:.0%}" if baseline else ""
+        print(f"  QSGD {bits}-bit   AUROC {_fmt(res['final'], res['final_ci'], 'auroc')}{saving}")
+    ctx.results["compression_sweep"] = sweep
+
+
+def exp_gradient_leakage(ctx: Context) -> None:
+    ds = ctx.dataset(ctx.seeds[0])
+    x, y = ds.pooled("train")
+    runs = ctx.results.get("_fedavg_runs")
+    theta = runs[0].theta if runs else np.zeros(ds.n_features + 1)
+    rows = leakage_sweep(theta, x, y, np.random.default_rng(7),
+                         n_trials=20 if ctx.quick else 100)
+    ctx.results["gradient_leakage"] = rows
+    for r in rows:
+        print(f"  batch={r['batch_size']:<4d} client noise={r['noise_std']:<6g} "
+              f"best-match cosine {r['mean_best_cosine']:.3f}  recovered {r['frac_recovered']:.0%}")
+
+
+def exp_personalization(ctx: Context) -> None:
+    runs = ctx.results.get("_fedavg_runs")
+    if not runs:
+        return
+    steps_list = [0, 10, 50] if ctx.quick else [0, 5, 10, 20, 50, 100]
+    sweep = []
+    for steps in steps_list:
+        reports = []
+        for seed, res in zip(ctx.seeds, runs):
+            from fedpriv.models import build_model
+
+            ds = ctx.dataset(seed)
+            model = build_model(res.config["model"], ds.n_features)
+            reports.append(evaluate_personalization(
+                model, res.theta, ds, res.threshold, fine_tune_steps=steps, seed=seed).to_dict())
+        means, cis = summarize_dicts(reports)
+        sweep.append({**means, "ci": cis, "per_client": reports[0]["per_client"]})
+        print(f"  fine-tune {steps:3d} steps: mean F1 {means['mean_personal_f1']:.3f} "
+              f"(Δ {means['mean_improvement']:+.3f}), worst school {means['worst_personal_f1']:.3f}")
+    ctx.results["personalization_sweep"] = sweep
+    ctx.results["personalization"] = sweep[-1]
+
+
+EXPERIMENTS: dict[str, tuple[str, Callable[[Context], None]]] = {
+    "centralized": ("Centralized baseline (pooled data, no privacy)", exp_centralized),
+    "fedavg": ("FedAvg (no DP)", exp_fedavg),
+    "dp_sweep": ("DP-FedAvg, school-level privacy budget sweep", exp_dp_sweep),
+    "robust": ("Robust aggregation rules, 10% dropout, no attack", exp_robust),
+    "fedprox": ("FedProx proximal coefficient sweep", exp_fedprox),
+    "compression": ("QSGD compression sweep", exp_compression),
+    "gradient_leakage": ("Update inversion vs batch size and client-side noise",
+                         exp_gradient_leakage),
+    "personalization": ("Personalisation by local fine-tuning", exp_personalization),
+}
+
+
+def run_suite(out_dir: Path = Path("results"), seeds: int = 5, quick: bool = False,
+              rounds: int = 30, data: Path | None = None, plots: bool = True,
+              only: list[str] | None = None) -> dict:
+    n_seeds = 2 if quick else seeds
+    ctx = Context(seeds=list(range(n_seeds)), rounds=10 if quick else rounds, quick=quick,
+                  data=data)
+    t0 = time.perf_counter()
+    names = only or list(EXPERIMENTS)
+    if only and any(n in only for n in ("gradient_leakage", "personalization")) \
+            and "fedavg" not in only:
+        names = ["fedavg", *names]
+    for name in names:
+        title, fn = EXPERIMENTS[name]
+        print(f"\n== {title} ==")
+        fn(ctx)
+
+    results = {k: v for k, v in ctx.results.items() if not k.startswith("_")}
+    results["meta"] = {**run_metadata(), "seeds": ctx.seeds, "rounds": ctx.rounds,
+                       "quick": quick, "elapsed_s": time.perf_counter() - t0,
+                       "dataset": ctx.dataset(ctx.seeds[0]).summary()}
+    out_dir = Path(out_dir)
+    dump_json(results, out_dir / "experiment_results.json")
+    print(f"\nSaved {out_dir / 'experiment_results.json'} "
+          f"({results['meta']['elapsed_s']:.0f}s)")
+
+    if plots:
+        try:
+            from fedpriv.viz.figures import generate_all
+
+            generate_all(results, out_dir / "figures")
+        except ImportError as exc:  # matplotlib is an optional dependency
+            print(f"Skipping figures ({exc}). Install with: pip install -e '.[viz]'")
+    return results
+
+
+__all__ = ["run_suite", "run_seeds", "Context", "EXPERIMENTS", "mean_ci"]

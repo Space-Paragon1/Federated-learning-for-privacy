@@ -1,15 +1,19 @@
-# DP-FedAvg configuration  (epsilon ~5-10 depending on rounds)
+# School-level (client-level) DP-FedAvg, McMahan et al. (2018).
+# Schools are Poisson-sampled with probability client_frac, each update is
+# clipped to clip_norm, and Gaussian noise N(0, (noise_multiplier*clip_norm)^2)
+# is added to the SUM before dividing by the expected participant count.
+# Run:  fedpriv train --config configs/dp_fedavg.yaml
 rounds: 30
 client_frac: 0.5
-dropout: 0.0
-local_steps: 200
-lr: 0.05
-l2: 0.001
+aggregator: fedavg        # DP requires sum aggregation
 seed: 42
-aggregator: fedavg
-
+local:
+  steps: 200
+  lr: 0.05
+  l2: 0.001
 dp:
   enabled: true
-  noise_multiplier: 1.1   # sigma = noise_multiplier x max_grad_norm
-  max_grad_norm: 1.0      # L2 clipping threshold C
-  target_delta: 1.0e-5    # delta for (epsilon, delta)-DP guarantee
+  clip_norm: 1.0
+  target_delta: 1.0e-5
+  target_epsilon: 4.0     # noise_multiplier is calibrated to hit this ε
+  # noise_multiplier: 2.3 # ...or set the noise directly and drop target_epsilon

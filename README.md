@@ -1,444 +1,197 @@
 # Federated Learning for Student Data Privacy
-**AI + Education + Privacy-Preserving Distributed Systems**
 
-A research-grade federated learning system for early-warning student retention
-prediction. Models are trained across decentralized clients (schools/classrooms)
-— raw student data never leaves each institution. This project studies the
-**privacy–utility–fairness tradeoff** under realistic distributed settings.
+[![CI](https://github.com/Space-Paragon1/Federated-learning-for-privacy/actions/workflows/ci.yml/badge.svg)](https://github.com/Space-Paragon1/Federated-learning-for-privacy/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 
----
+`fedpriv` trains an early-warning model that flags students at risk of
+dropping out, across schools that never share their student records. It
+measures what each privacy mechanism actually costs and what it actually
+protects against: differential privacy with exact accounting, cryptographic
+secure aggregation, robust aggregation under malicious schools, and the
+attacks (update inversion, membership inference) that motivate all of it.
 
-## Research Questions
-
-1. Can federated learning match centralized accuracy on student retention prediction?
-2. How does differential privacy affect model utility (accuracy/F1) and fairness across clients?
-3. Do privacy mechanisms actually reduce membership inference attack success?
-4. How do Byzantine-robust aggregation methods compare under client dropout?
-5. What is the communication cost at each privacy level?
-6. Can raw gradient sharing leak private training data — and how does DP prevent it?
-7. Does local fine-tuning (personalized FL) improve per-client equity?
+> All data is synthetic. No real student records are used or distributed.
 
 ---
 
-## Architecture
+## Results at a glance
 
-```
-Clients (Schools / Classrooms)           Server
- ┌─────────────────────────────┐         ┌──────────────────────────────┐
- │  Local student data         │         │  1. Sample clients (50%)     │
- │  (never leaves institution) │         │  2. Broadcast global model   │
- │                             │─update─▶│  3. Clip updates (if DP)     │
- │  Local SGD training         │         │  4. Aggregate (FedAvg /      │
- │  (FedAvg or FedProx)        │◀─model──│     FedProx / Krum / ...)    │
- │  Optional: QSGD compress    │         │  5. Add Gaussian noise (DP)  │
- └─────────────────────────────┘         │  6. Track privacy budget ε   │
-                                         └──────────────────────────────┘
-```
+5 seeds, 30 rounds, 20 schools, 10 sampled per round, logistic regression.
+Values are means with 95% confidence intervals (Student-t over seeds). The
+decision threshold is picked on validation data by summing per-school
+confusion counts, so no school reveals its predictions.
+
+| Setting | Test AUROC | F1 | Worst-school F1 |
+|---|---|---|---|
+| Centralized (pooled data, no privacy) | 0.795 ± 0.021 | 0.579 ± 0.022 | — |
+| FedAvg | 0.794 ± 0.022 | 0.574 ± 0.033 | 0.285 ± 0.064 |
+| DP-FedAvg, ε = 16 | 0.781 ± 0.020 | 0.557 ± 0.013 | |
+| DP-FedAvg, ε = 8 | 0.766 ± 0.023 | 0.538 ± 0.024 | |
+| DP-FedAvg, ε = 4 | 0.737 ± 0.023 | 0.514 ± 0.037 | |
+| DP-FedAvg, ε = 2 | 0.696 ± 0.050 | 0.486 ± 0.045 | |
+| DP-FedAvg, ε = 1 | 0.667 ± 0.083 | 0.448 ± 0.058 | |
+| QSGD 2-bit updates (89% less upload) | 0.794 ± 0.021 | | |
+
+ε is school-level (client-level) DP at δ = 1e-5, accounted exactly (see
+below). Federated training matches the centralized model; the price of
+privacy comes from DP, and with only 20 schools it is steep below ε ≈ 4.
+
+![Privacy vs utility](docs/results/figures/privacy_utility.png)
+
+**Update inversion.** For logistic regression, a single-record update gives
+the record back exactly (x̂ = Δw / Δb). With 200 local steps over a batch of
+16 or more students no record is recovered, and client-side noise with
+std 0.1 drives recovery to zero.
+
+![Update inversion](docs/results/figures/gradient_leakage.png)
 
 ---
 
-## Features
+## What is implemented
 
-| Component | Description |
+| Area | Components |
 |---|---|
-| Synthetic dataset | 6,000 students, 20 clients, non-IID distribution |
-| Centralized baseline | Logistic regression upper bound |
-| FedAvg | Weighted federated averaging (McMahan et al., 2017) |
-| **FedProx** | Proximal regularisation to reduce client drift (Li et al., 2020) |
-| DP-FedAvg | Gaussian mechanism + RDP privacy accounting |
-| **QSGD compression** | Stochastic gradient quantisation (4/8/16-bit) |
-| Secure aggregation | Pairwise additive masking simulation |
-| Membership inference attack | Confidence-based MIA evaluation |
-| **Gradient inversion attack** | Analytical data reconstruction from raw gradients |
-| Byzantine robustness | Krum, trimmed mean, coordinate median |
-| Client dropout | Configurable per-round dropout |
-| Fairness metrics | Per-client worst/mean/best F1 |
-| **Personalized FL** | Local fine-tuning gain over the global model |
-| **Pareto frontier** | 3-objective (privacy, utility, fairness) analysis |
-| **Interactive dashboard** | Self-contained HTML report (no server needed) |
-| System metrics | Wall time, communication cost, convergence speed |
-| Privacy accounting | Renyi DP → (epsilon, delta)-DP composition |
-| Visualization | 11 publication-quality figures |
-| Test suite | 39 pytest unit tests covering every module |
-| YAML config files | Reproducible experiment configs |
+| **Federated learning** | FedAvg, FedProx, fixed or Poisson client sampling, dropout, server learning rate; logistic regression and an MLP behind one flat-parameter model interface |
+| **Differential privacy** | School-level DP-FedAvg (McMahan et al. 2018): Poisson sampling, per-school clipping, Gaussian noise on the sum. Student-level DP-SGD inside each school (Abadi et al. 2016), which also holds against the server. Noise calibration to a target ε |
+| **Privacy accounting** | Exact RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tight RDP→(ε, δ) conversion. Cross-checked against Google's `dp-accounting` in the tests |
+| **Secure aggregation** | Bonawitz et al. (2017): X25519 key agreement, HKDF + ChaCha20 pairwise and self masks over ℤ/2⁶⁴ fixed point, Shamir t-of-n sharing for dropout recovery. Wired into training; bit-exact with plain FedAvg |
+| **Robustness** | Coordinate median, trimmed mean, Krum, Multi-Krum, norm bounding. Byzantine attacks: sign flip, Gaussian, model replacement, label flipping, ALIE (Baruch et al. 2019), IPM (Xie et al. 2020) |
+| **Attacks** | Loss-threshold and LiRA (Carlini et al. 2022) membership inference reporting TPR at low FPR; analytic update inversion against real multi-step updates |
+| **Evaluation** | AUROC, AUPRC, Brier, ECE; F1 at a federated validation threshold; per-school fairness; subgroup gaps (equal opportunity, FPR) by gender, income and disability |
+| **Communication** | QSGD stochastic quantization with exact wire-size accounting |
+| **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; federated standardization from per-school sufficient statistics |
+| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 120+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
 
 ---
 
-## Dataset
-
-Synthetic privacy-safe student records with realistic non-IID distribution:
-
-| Feature | Description |
-|---|---|
-| `attendance_rate` | Fraction of classes attended |
-| `avg_quiz_score` | Mean quiz performance (0–100) |
-| `assignment_completion` | Assignment submission rate |
-| `lms_activity` | Learning management system engagement |
-| `study_hours` | Weekly self-reported study hours |
-| `prior_gpa` | Previous semester GPA |
-| `late_submissions` | Count of late submissions |
-| `support_requests` | Help-desk requests |
-| **`at_risk`** | **Label: 1 = at risk of dropout (~25% prevalence)** |
-
-- **6,000 records** across **20 clients** (300 per client)
-- **Non-IID**: each client has unique environmental shifts (simulating different schools)
-- **No real student data** — safe for open research
-
----
-
-## Quick Start
+## Quick start
 
 ```bash
-# 1. Install dependencies
-python -m pip install -r requirements.txt
-
-# 2. Run the full experiment suite (all comparisons + figures + dashboard)
-python scripts/run_experiment.py
-
-# 3. Open the interactive dashboard
-#    → results/dashboard.html  (open in any browser)
-
-# --- Individual experiments ---
-
-# FedAvg baseline
-python federated_train.py
-
-# DP-FedAvg (epsilon ~5)
-python federated_train.py --dp --noise_multiplier 1.1
-
-# FedProx (proximal coefficient mu=0.01)
-python federated_train.py --fedprox_mu 0.01
-
-# 4-bit QSGD compression (~47% bandwidth savings)
-python federated_train.py --compression_bits 4
-
-# Byzantine-robust aggregation with dropout
-python federated_train.py --aggregator krum --dropout 0.1
-
-# --- Analysis tools ---
-
-# Interactive HTML dashboard
-python dashboard/generate_html.py
-
-# Pareto frontier analysis (privacy vs utility vs fairness)
-python scripts/pareto_analysis.py
-
-# Static plots from saved results
-python scripts/plot_results.py
-
-# Run test suite
-python -m pytest tests/ -v
+git clone https://github.com/Space-Paragon1/Federated-learning-for-privacy.git
+cd Federated-learning-for-privacy
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
 ```
+
+```bash
+fedpriv train --config configs/dp_fedavg.yaml        # DP-FedAvg at ε = 4
+fedpriv experiment --quick                           # every experiment, 2 seeds, ~15 s
+fedpriv experiment                                   # reference run: 5 seeds, ~4 min
+pytest                                               # test suite
+```
+
+`fedpriv train` generates the synthetic dataset on first use. To regenerate it
+with other heterogeneity settings, run `fedpriv data --help`.
 
 ---
 
-## CLI Reference
+## CLI
 
-### `federated_train.py`
+```bash
+# Training: any config key can be overridden with --set
+fedpriv train --rounds 50 --client-frac 0.3 --model mlp
+fedpriv train --target-epsilon 2 --clip-norm 0.5          # school-level DP, σ calibrated
+fedpriv train --dp-sgd --set local.dp_sgd.noise_multiplier=1.1 local.dp_sgd.sample_rate=0.05
+fedpriv train --secure-agg --dropout 0.2                  # server only sees the sum
+fedpriv train --aggregator krum --set aggregator_kwargs.n_byzantine=2
+fedpriv train --compress --compression-bits 2 --out run.json
 
-```
---csv                path to dataset CSV                [data/synthetic/students.csv]
---rounds             number of FL rounds                [30]
---client_frac        fraction of clients per round      [0.5]
---dropout            per-client dropout probability     [0.0]
---local_steps        local SGD steps per client         [200]
---lr                 learning rate                      [0.05]
---l2                 L2 regularization                  [0.001]
---seed               random seed                        [42]
---aggregator         fedavg|krum|trimmed_mean|coord_median  [fedavg]
---dp                 enable differential privacy        (flag)
---noise_multiplier   noise std / clip norm (sigma)      [1.1]
---max_grad_norm      L2 clip threshold C                [1.0]
---target_delta       delta for (eps,delta)-DP           [1e-5]
---fedprox_mu         FedProx proximal coefficient       [0.0 = disabled]
---compression_bits   QSGD bit-width (4 or 8)           [0 = disabled]
-```
+# Privacy calculator: ε for a noise level, or the noise needed for a target ε
+fedpriv privacy --sigma 1.1 --q 0.5 --rounds 30
+fedpriv privacy --target-epsilon 4 --q 0.5 --rounds 30
 
-### `scripts/run_experiment.py`
-
-```
---rounds      FL rounds per experiment          [30]
---quick       smaller sweep (for testing)
---no-plots    skip figure generation
---skip-new    skip FedProx/compression/inversion/personalization steps
+# Experiments and figures
+fedpriv experiment --only dp_sweep robust --seeds 3
+python -m fedpriv.viz.figures results/experiment_results.json
+fedpriv centralized
 ```
 
-### `scripts/pareto_analysis.py`
-
-```
---results     path to experiment_results.json
---out         output directory for figures
---3d          also generate interactive 3D Pareto HTML (requires plotly)
-```
+Configs in [`configs/`](configs) all use one schema, which is the
+`FLConfig` dataclass in [`fedpriv/fl/trainer.py`](fedpriv/fl/trainer.py).
+Unknown keys are rejected rather than ignored.
 
 ---
 
-## Privacy Implementation
+## Design notes
 
-### Differential Privacy (DP-FedAvg)
+### Two privacy units
 
-Implements the **Gaussian Mechanism** with server-side noise injection:
-
-1. **Clipping** — each client's update is clipped to L2 norm ≤ C (bounds sensitivity)
-2. **Aggregation** — clipped updates averaged via FedAvg
-3. **Noise injection** — Gaussian noise N(0, σ²) added, where σ = `noise_multiplier × C`
-4. **Accounting** — cumulative budget tracked via **Renyi DP**, converted to (ε, δ)-DP
-
-**Privacy budget by noise level (30 rounds, q = 0.5):**
-
-| noise_multiplier | Approx. ε | Utility impact |
+| | School-level DP (DP-FedAvg) | Student-level DP (local DP-SGD) |
 |---|---|---|
-| 0.3 | ~95 | Very weak privacy |
-| 0.5 | ~42 | Weak |
-| 1.0 | ~17 | Moderate |
-| 1.1 | ~15 | Good |
-| 2.0 | ~8  | Strong |
-| 3.0 | ~5  | Very strong |
+| Protects | whether a school took part at all | whether one student's record was used |
+| Who adds noise | the server, after summing clipped updates | each school, before its update leaves |
+| Trusts the server? | yes, to add the noise (or use secure aggregation) | no |
+| Accounting | Poisson rate q = fraction of schools per round, T rounds | rate = students per step, steps × rounds that school joined (worst school reported) |
 
-### FedProx
+### Why the accounting changed
 
-Adds a **proximal regularisation term** to the local objective:
+The original accountant used `α·q²/(2σ²)` for the subsampled Gaussian. That is
+not a valid bound at q = 0.5, and ε was under-reported by up to 2.2× (σ = 0.5,
+30 rounds: 41.5 reported, 90.1 true). The mechanism also added `σC` noise to
+the *average* of ~10 updates, roughly 10× more noise than the reported ε
+needed. Both are fixed; [ROADMAP.md](ROADMAP.md) lists the full audit.
 
-```
-min_w  F(w) + (μ/2) · ‖w − w_global‖²
-```
+### Threshold selection without pooling predictions
 
-Prevents local models from drifting too far from the global model during
-multiple SGD steps — crucial for convergence under non-IID data.
-Setting μ = 0 recovers standard FedAvg.
+Every school computes its confusion counts on its own validation split over a
+grid of 99 thresholds and sends only those counts. Their sum equals the pooled
+confusion matrix, so the F1-optimal threshold matches the one a central
+analyst would pick. A fixed threshold of 0.5 on data with 27% positives gave
+recall 0.15 in the original code.
 
-**Recommended μ values:**
-- Low heterogeneity (near-IID): μ = 0.0001–0.001
-- Realistic non-IID: μ = 0.01–0.05
-- High heterogeneity: μ = 0.1–0.5
+### Secure aggregation in the training loop
 
-### Gradient Compression (QSGD)
-
-Stochastic quantisation reduces gradient bit-width before upload:
-
-- **4-bit** (16 levels) → ~47% bandwidth savings, negligible accuracy drop
-- **8-bit** (256 levels) → ~44% savings, near-lossless
-- **Unbiased**: E[quantize(v)] = v — no systematic error introduced
-- Compatible with DP (quantisation is applied before noise injection)
-
-### Gradient Inversion Attack
-
-Demonstrates that **raw gradient sharing is not private**. For logistic
-regression with a single training sample (x, y):
-
-```
-∂L/∂w = x · residual   →  g_w
-∂L/∂b = residual        →  g_b
-
-Reconstruction:  x̂ = g_w / g_b   (exact when g_b ≠ 0)
-```
-
-A curious server can analytically recover individual feature vectors
-from unprotected client gradients. DP noise corrupts this reconstruction:
-
-| DP noise σ | Cosine similarity | Risk |
-|---|---|---|
-| 0.0 | 1.000 | HIGH |
-| 0.1 | ~0.77 | MEDIUM |
-| 0.3 | ~0.42 | LOW |
-| ≥ 0.5 | < 0.40 | LOW |
-
-### Secure Aggregation
-
-Simulates **pairwise additive masking** (Bonawitz et al., 2017):
-- Each client pair (i, j) shares a random mask r_ij
-- Client i uploads `update_i + r_ij`, client j uploads `update_j − r_ij`
-- Masks cancel in the sum → server sees only the aggregate, never individual updates
-
-### Membership Inference Attack
-
-Evaluates **empirical privacy leakage** (Shokri et al., 2017):
-- **Score**: model confidence on the true label
-- **Metrics**: AUC-ROC, advantage (max TPR−FPR), TPR@FPR=0.1
-- AUC → 0.5 as DP noise increases (random = no leakage)
+The server receives only masked vectors that look uniformly random. Clients
+do everything that needs their own update locally: clipping for DP, or
+multiplying by their sample count and appending it, so weighted FedAvg can be
+finished from the sum alone. Robust aggregators need individual updates, so
+they cannot run on top of secure aggregation; the trainer refuses that
+combination instead of silently weakening one of them.
 
 ---
 
-## Byzantine Robustness
-
-Four aggregation methods compared under 10% client dropout:
-
-| Method | Mechanism | Byzantine Tolerance |
-|---|---|---|
-| `fedavg` | Weighted mean | None |
-| `coord_median` | Coordinate-wise median | Up to ⌊(n−1)/2⌋ clients |
-| `trimmed_mean` | Trim 10% tails, then mean | Bounded fraction |
-| `krum` | Nearest-neighbor selection | Up to f clients (f < n/2 − 1) |
-
----
-
-## Personalized Federated Learning
-
-After global aggregation, each client fine-tunes the global model locally
-for k SGD steps — no extra communication required.
+## Repository layout
 
 ```
-global_model  →  local_finetune(k steps)  →  personal_model
-```
-
-Fine-tuning adapts the global compromise to each client's local data
-distribution. Even 5–10 steps can recover significant per-client accuracy.
-
----
-
-## Pareto Frontier Analysis
-
-Computes the **Pareto-optimal set** in 3-objective space:
-
-- Maximize **utility** (F1-score)
-- Minimize **privacy cost** (ε — lower = more private)
-- Maximize **fairness** (worst-client F1)
-
-A configuration on the Pareto frontier cannot be improved on any one
-objective without sacrificing at least one other.
-
-```bash
-python scripts/pareto_analysis.py --3d   # interactive 3D plot
+fedpriv/
+├── cli.py, config.py           # `fedpriv` command, YAML ⇄ dataclass config
+├── data/                       # synthetic generator, per-school splits, federated scaling
+├── models/                     # logistic regression, MLP (flat θ, per-example grads)
+├── fl/                         # client training, sampling, aggregators, training loop
+├── privacy/                    # RDP accountant, DP-FedAvg, DP-SGD, secure aggregation, QSGD
+├── attacks/                    # membership inference (loss, LiRA), update inversion, Byzantine
+├── metrics/                    # classification, fairness, personalization, systems, CIs
+├── experiments/                # centralized baseline, multi-seed experiment suite
+└── viz/                        # figures for the README
+configs/                        # example run configs
+docs/results/                   # committed reference run (JSON + figures)
+tests/                          # unit, property-based and end-to-end tests
 ```
 
 ---
 
-## Output Files
+## Roadmap
 
-After running `scripts/run_experiment.py`:
-
-```
-results/
-├── experiment_results.json          # All metrics (JSON, not committed)
-├── dashboard.html                   # Interactive Plotly dashboard
-└── figures/
-    ├── fig1_convergence.png         # F1/Accuracy: FedAvg vs DP-FedAvg
-    ├── fig2_privacy_utility.png     # F1 vs epsilon + MIA AUC overlay
-    ├── fig3_fairness.png            # Worst/mean/best client F1 over rounds
-    ├── fig4_communication.png       # Cumulative bytes over rounds
-    ├── fig5_mia_comparison.png      # MIA AUC and advantage bar charts
-    ├── fig6_robust_aggregation.png  # F1 by aggregation method
-    ├── fig7_pareto_frontier.png     # Privacy-utility-fairness Pareto front
-    ├── fig8_fedprox.png             # FedProx vs FedAvg (mu sweep)
-    ├── fig9_compression.png         # QSGD: accuracy vs bandwidth savings
-    ├── fig10_gradient_leakage.png   # Gradient inversion risk vs DP noise
-    └── fig11_personalization.png    # Per-client fine-tuning gain
-```
-
----
-
-## Repository Structure
-
-```
-federated-student-privacy/
-├── data/synthetic/
-│   ├── generate.py              # Non-IID dataset generator
-│   ├── students.csv             # 6,000 synthetic student records
-│   └── meta.json                # Dataset metadata
-│
-├── clients/
-│   └── local_train.py           # FedAvg + FedProx local SGD
-│
-├── server/
-│   ├── aggregator.py            # FedAvg, Krum, Trimmed Mean, Coord-Median
-│   └── scheduler.py             # Client sampling + dropout simulation
-│
-├── privacy/
-│   ├── dp.py                    # Gaussian mechanism + RDP accountant
-│   ├── compression.py           # QSGD stochastic gradient quantisation
-│   └── secure_aggregation.py    # Pairwise masking simulation
-│
-├── attacks/
-│   ├── membership_inference.py  # Confidence-based MIA
-│   └── gradient_inversion.py   # Analytical gradient reconstruction attack
-│
-├── metrics/
-│   ├── utility.py               # Accuracy, precision, recall, F1
-│   ├── fairness.py              # Per-client F1 (worst/mean/best)
-│   ├── personalization.py       # Local fine-tuning gain evaluation
-│   └── systems.py               # Communication cost, wall time, convergence
-│
-├── dashboard/
-│   └── generate_html.py         # Interactive Plotly HTML dashboard
-│
-├── scripts/
-│   ├── run_experiment.py        # Full experiment suite runner (8 steps)
-│   ├── plot_results.py          # 11-figure static visualization suite
-│   └── pareto_analysis.py       # Pareto frontier analysis + plots
-│
-├── tests/
-│   ├── conftest.py              # pytest fixtures
-│   └── test_core.py             # 39 unit tests (all modules)
-│
-├── configs/
-│   ├── fedavg.yaml              # FedAvg baseline config
-│   ├── dp_fedavg.yaml           # DP-FedAvg config
-│   └── fedprox.yaml             # FedProx config with tuning guidance
-│
-├── centralized_baseline.py      # Centralized LR for comparison
-├── federated_train.py           # Main FL training loop
-├── eval.py                      # Standalone evaluation utility
-├── requirements.txt             # Python dependencies
-└── README.md
-```
-
----
-
-## Running Tests
-
-```bash
-python -m pytest tests/ -v
-# 39 tests covering: local training, FedProx, aggregators, DP,
-# compression, gradient inversion, MIA, fairness, personalization
-```
-
-## Troubleshooting
-
-### `No module named pytest`
-
-If tests fail with `No module named pytest`, install dependencies in the active
-environment and re-run:
-
-```bash
-python -m pip install -r requirements.txt
-python -m pytest tests/ -v
-```
-
-### Plotly color error when generating dashboard
-
-If `python dashboard/generate_html.py` raises:
-`Invalid element(s) received for the 'color' property of bar.marker`,
-upgrade to the latest code in this repository. The dashboard now uses
-Plotly-compatible `rgba(...)` colors for semi-transparent bars.
+Phase 1 (correctness and foundation) is done. Next come privacy auditing
+with canaries, the Byzantine attack × defense matrix, a real dataset, modern
+server optimizers, and a networked deployment. See [ROADMAP.md](ROADMAP.md).
 
 ---
 
 ## References
 
 - McMahan et al. (2017). Communication-Efficient Learning of Deep Networks from Decentralized Data. *(FedAvg)*
+- McMahan, Ramage, Talwar & Zhang (2018). Learning Differentially Private Recurrent Language Models. *(DP-FedAvg)*
 - Abadi et al. (2016). Deep Learning with Differential Privacy. *(DP-SGD)*
-- Mironov (2017). Renyi Differential Privacy of the Gaussian Mechanism.
-- Canonne et al. (2020). The Discrete Gaussian for Differential Privacy.
+- Mironov, Talwar & Zhang (2019). Rényi Differential Privacy of the Sampled Gaussian Mechanism.
+- Balle et al. (2020). Hypothesis Testing Interpretations and Rényi Differential Privacy.
+- Bonawitz et al. (2017). Practical Secure Aggregation for Privacy-Preserving Machine Learning.
 - Li et al. (2020). Federated Optimization in Heterogeneous Networks. *(FedProx)*
 - Alistarh et al. (2017). QSGD: Communication-Efficient SGD via Gradient Quantization and Encoding.
-- Zhu et al. (2019). Deep Leakage from Gradients. *(Gradient inversion)*
-- Shokri et al. (2017). Membership Inference Attacks Against Machine Learning Models.
-- Bonawitz et al. (2017). Practical Secure Aggregation for Privacy-Preserving Machine Learning.
 - Blanchard et al. (2017). Machine Learning with Adversaries: Byzantine Tolerant Gradient Descent. *(Krum)*
-- Yin et al. (2018). Byzantine-Robust Distributed Learning: Towards Optimal Statistical Rates. *(Coord-Median)*
-- Yu et al. (2020). Salvaging Federated Learning by Local Adaptation. *(Personalization)*
-
----
-
-## Why This Project
-
-Demonstrates applied mastery of:
-- **Federated learning systems** — distributed training without centralizing data
-- **Differential privacy** — formal (ε, δ)-DP guarantees with RDP composition
-- **Privacy attack evaluation** — gradient inversion and membership inference
-- **Byzantine robustness** — defense against malicious or faulty clients
-- **Communication efficiency** — gradient quantisation with formal compression bounds
-- **Fairness analysis** — per-institution equity and personalization under non-IID data
-- **End-to-end research engineering** — reproducible experiments, structured results, interactive visualizations, 39-test suite
-
-Directly applicable to: **AI safety research**, **privacy-preserving ML**, **distributed systems**, **healthcare/education AI**.
+- Yin et al. (2018). Byzantine-Robust Distributed Learning: Towards Optimal Statistical Rates.
+- Baruch, Baruch & Goldberg (2019). A Little Is Enough: Circumventing Defenses for Distributed Learning.
+- Xie, Koyejo & Gupta (2020). Fall of Empires: Breaking Byzantine-Tolerant SGD by Inner Product Manipulation.
+- Carlini et al. (2022). Membership Inference Attacks From First Principles. *(LiRA)*
+- Yeom et al. (2018). Privacy Risk in Machine Learning: Analyzing the Connection to Overfitting.
+- Zhu, Liu & Han (2019). Deep Leakage from Gradients.
