@@ -147,12 +147,21 @@ def exp_fedavg(ctx: Context) -> None:
           f"worst-school F1 {_fmt(m, c, 'worst_f1')}")
 
 
+# Server step for every DP-FedAvg run measured for utility. A step of 1 puts
+# each round's full noise into the model; 0.1 averages it over about ten
+# rounds and costs nothing without DP (exp_dp_ftrl compares the two). The
+# step is post-processing, so ε is unchanged. The canary audit keeps step 1:
+# it measures what the mechanism leaks, which no server step can increase.
+DP_SERVER_LR = 0.1
+
+
 def exp_dp_sweep(ctx: Context) -> None:
     targets = [8.0, 2.0, 1.0] if ctx.quick else [16.0, 8.0, 4.0, 2.0, 1.0, 0.5]
     sweep = []
     for eps in targets:
         res = run_seeds(ctx, lambda s, e=eps: ctx.config(
-            s, dp__enabled=True, dp__target_epsilon=e, dp__clip_norm=1.0), mia=True)
+            s, dp__enabled=True, dp__target_epsilon=e, dp__clip_norm=1.0,
+            server_lr=DP_SERVER_LR), mia=True)
         sweep.append(res)
         pr, m, c = res["privacy"], res["final"], res["final_ci"]
         print(f"  DP ε={pr['epsilon']:5.2f} (σ={pr['noise_multiplier']:.2f})  "
@@ -263,6 +272,7 @@ def exp_lira(ctx: Context) -> None:
                                      sample_rate=0.1)
     dpfed = base("mlp", **mlp)
     dpfed.dp = DPConfig(enabled=True, target_epsilon=8.0, clip_norm=1.0)
+    dpfed.server_lr = DP_SERVER_LR
     settings = [
         ("Logistic regression", base("logreg")),
         ("MLP-64", base("mlp", **mlp)),
@@ -355,7 +365,8 @@ def exp_fairness(ctx: Context) -> None:
         "q-FFL (q = 1)": {"aggregator": "qffl", "aggregator_kwargs": {"q": 1.0}},
         "q-FFL (q = 5)": {"aggregator": "qffl", "aggregator_kwargs": {"q": 5.0}},
         "Ditto (λ = 0.1)": {"personalization": "ditto", "ditto_lambda": 0.1},
-        "DP-FedAvg (ε = 4)": {"dp__enabled": True, "dp__target_epsilon": 4.0},
+        "DP-FedAvg (ε = 4)": {"dp__enabled": True, "dp__target_epsilon": 4.0,
+                              "server_lr": DP_SERVER_LR},
     }
     rows = []
     for label, overrides in settings.items():

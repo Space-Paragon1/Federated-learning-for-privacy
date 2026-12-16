@@ -97,8 +97,10 @@
   <section class="card" aria-labelledby="explorer-h">
     <h2 id="explorer-h">Privacy-budget explorer</h2>
     <p class="sub">School-level DP-FedAvg: every round each school joins with probability q, its update is
-      clipped, and Gaussian noise with standard deviation σ × clip norm is added to the sum. ε is
-      computed in your browser with the same exact Rényi-DP accountant as the Python code.</p>
+      clipped, and Gaussian noise with standard deviation σ × clip norm is added to the sum. The server
+      moves the model a tenth of the way toward each noisy average, which spreads the noise over rounds
+      and leaves ε unchanged. ε is computed in your browser with the same exact Rényi-DP accountant as
+      the Python code.</p>
     <div class="controls">
       <label>Noise multiplier σ <output id="o-sigma"></output>
         <input id="sigma" type="range" min="0" max="1000" step="1" aria-label="Noise multiplier"></label>

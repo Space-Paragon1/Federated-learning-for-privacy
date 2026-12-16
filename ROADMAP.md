@@ -77,6 +77,7 @@ Goal: every number in the README is defensible.
 
 - [x] **Demo GIF** of the dashboard's privacy-budget explorer at the top of the README, in light and dark versions, recorded by `make demo-gif`.
 - [x] **DP-FTRL** (Kairouz et al. 2021): privacy without random sampling. Schools join on a fixed public rota, and the server releases noisy running sums through tree aggregation, with restarts and the Honaker estimator. Sensitivity is exact for the schedule and is checked against what the tree releases. Compared with amplified DP-FedAvg and a no-amplification rota baseline under three server steps, on synthetic data and OULAD. On OULAD it wins with every server step. Runs behind secure aggregation and over HTTP.
+- [x] **Reference DP results at a server step of 0.1.** The DP-FTRL comparison showed the plain FedAvg step of 1 puts each round's full noise into the model. Every DP-FedAvg utility result (budget sweep, fairness, LiRA) now uses 0.1: ε = 4 costs 0.004 AUROC instead of 0.06. The canary audit keeps step 1, since no server step can add to what the mechanism leaks.
 
 ---
 

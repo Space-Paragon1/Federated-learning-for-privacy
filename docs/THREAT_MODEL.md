@@ -43,6 +43,18 @@ update and adds the noise honestly. The noise is added to the sum and divided
 by the expected count qN, never the realized count, which would leak
 participation.
 
+*Limits.* This protects schools, not individual students against a
+coordinator that sees individual updates. Use secure aggregation or DP-SGD
+for that. With only 20 schools the utility cost climbs below ε ≈ 2: with
+the server step of 0.1 used for DP runs, ε = 1 costs 0.044 AUROC. The server
+step is applied to the released noisy average, so it is post-processing and
+does not change ε.
+
+*Checked by.* The one-run canary audit (`fedpriv/privacy/audit.py`). Its 95%
+lower bound on ε never exceeds the accountant's ε, which it would if the
+mechanism or the accounting were broken. The audit sees only the final
+model, so its bound is expected to be loose.
+
 ### School-level DP without sampling (rota, DP-FTRL)
 
 *Guarantee.* (ε, δ)-DP with respect to replacing one school's updates with
@@ -61,16 +73,7 @@ coordinator adds the noise honestly, as above.
 
 *Limits.* Without amplification the same ε needs more noise: σ = 4.49 for
 the rota at ε = 4, against 3.38 with Poisson sampling. Whether DP-FTRL wins
-that back depends on the server optimizer (see the README).
-
-*Limits.* This protects schools, not individual students against a
-coordinator that sees individual updates. Use secure aggregation or DP-SGD
-for that. With only 20 schools the utility cost is steep below ε ≈ 4.
-
-*Checked by.* The one-run canary audit (`fedpriv/privacy/audit.py`). Its 95%
-lower bound on ε never exceeds the accountant's ε, which it would if the
-mechanism or the accounting were broken. The audit sees only the final
-model, so its bound is expected to be loose.
+that back depends on the server step and on the data (see the README).
 
 ### Student-level DP (DP-SGD inside each school)
 

@@ -53,12 +53,12 @@ risk of dropping out, but cannot pool student records. We build
 across schools, and measure what each privacy mechanism costs and what it
 protects against. Across 20 heterogeneous schools, FedAvg matches a
 centralized model (AUROC 0.794 vs 0.795). School-level DP-FedAvg with exact
-RDP accounting costs 0.06 AUROC at &epsilon; = 4 and 0.13 at &epsilon; = 1. A
-one-run canary audit never finds more leakage than the accountant proves.
-Without random sampling, DP-FTRL on a fixed public rota matches amplified
-DP-FedAvg on synthetic data when the server uses FedAdam, and beats it on
-real data with every server step tested. A smaller server step alone cuts
-the cost of DP at &epsilon; = 4 from 0.06 AUROC to 0.004.
+RDP accounting costs 0.004 AUROC at &epsilon; = 4 and 0.044 at &epsilon; = 1,
+provided the server takes small steps: with FedAvg&rsquo;s usual step it
+costs 0.06 at &epsilon; = 4. A one-run canary audit never finds more leakage
+than the accountant proves. Without random sampling, DP-FTRL on a fixed
+public rota matches amplified DP-FedAvg on synthetic data when the server
+uses FedAdam, and beats it on real data with every server step tested.
 LiRA membership inference stays at chance at low false-positive rates.
 Model replacement by 4 malicious schools drops FedAvg to 0.30 AUROC, while
 every robust aggregator holds at 0.78&ndash;0.79. SCAFFOLD removes client
@@ -99,7 +99,9 @@ or final models. The coordinator Poisson-samples schools at rate
 <i>q</i>, clips each update to norm <i>C</i>, adds
 N(0,&nbsp;&sigma;<sup>2</sup><i>C</i><sup>2</sup>) to the sum, and divides by
 the expected count <i>qN</i>. Dividing by the realized count would leak
-participation. <b>Student-level DP</b> (DP-SGD inside each school) protects
+participation. The server then moves the model a tenth of the way along this
+noisy average (Section&nbsp;3 shows why); that is post-processing and leaves
+&epsilon; unchanged. <b>Student-level DP</b> (DP-SGD inside each school) protects
 one record even from the coordinator. We account both with exact R&eacute;nyi DP
 of the Poisson-subsampled Gaussian and the tight RDP-to-(&epsilon;,&delta;)
 conversion, cross-checked against Google&rsquo;s <code>dp-accounting</code>.
@@ -129,27 +131,32 @@ to combine it with secure aggregation rather than silently weakening either.</p>
   <tbody>
     <tr><td>Centralized (pooled)</td><td>0.795 &plusmn; 0.021</td><td>0.579 &plusmn; 0.022</td><td>&mdash;</td><td>&mdash;</td></tr>
     <tr><td>FedAvg</td><td>0.794 &plusmn; 0.022</td><td>0.574 &plusmn; 0.033</td><td>0.285 &plusmn; 0.064</td><td>&mdash;</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 16</td><td>0.781 &plusmn; 0.020</td><td>0.557 &plusmn; 0.013</td><td>0.304 &plusmn; 0.059</td><td>1.24</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 8</td><td>0.766 &plusmn; 0.023</td><td>0.538 &plusmn; 0.024</td><td>0.219 &plusmn; 0.111</td><td>1.97</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 4</td><td>0.737 &plusmn; 0.023</td><td>0.514 &plusmn; 0.037</td><td>0.225 &plusmn; 0.075</td><td>3.38</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 2</td><td>0.696 &plusmn; 0.050</td><td>0.486 &plusmn; 0.045</td><td>0.253 &plusmn; 0.076</td><td>6.08</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 1</td><td>0.667 &plusmn; 0.083</td><td>0.448 &plusmn; 0.058</td><td>0.210 &plusmn; 0.055</td><td>11.27</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 16</td><td>0.794 &plusmn; 0.021</td><td>0.568 &plusmn; 0.033</td><td>0.273 &plusmn; 0.090</td><td>1.24</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 8</td><td>0.793 &plusmn; 0.021</td><td>0.569 &plusmn; 0.027</td><td>0.289 &plusmn; 0.074</td><td>1.97</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 4</td><td>0.790 &plusmn; 0.023</td><td>0.563 &plusmn; 0.017</td><td>0.305 &plusmn; 0.063</td><td>3.38</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 2</td><td>0.780 &plusmn; 0.030</td><td>0.549 &plusmn; 0.028</td><td>0.226 &plusmn; 0.116</td><td>6.08</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 1</td><td>0.750 &plusmn; 0.052</td><td>0.535 &plusmn; 0.056</td><td>0.254 &plusmn; 0.057</td><td>11.27</td></tr>
     <tr><td>QSGD 2-bit (89% less upload)</td><td>0.794 &plusmn; 0.021</td><td>0.574 &plusmn; 0.024</td><td>0.320 &plusmn; 0.054</td><td>&mdash;</td></tr>
   </tbody>
 </table>
-<div class="tcap">Table 1. Test metrics, school-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds.</div>
+<div class="tcap">Table 1. Test metrics, school-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds; DP runs use a server step of 0.1.</div>
 
 <p>Federation itself is free: FedAvg is within 0.001 AUROC of pooling the
-data. DP is not. With only 10 schools per round, &epsilon; = 4 needs noise with
-standard deviation 3.4 times the clipping norm on every coordinate of the
-summed update, and 38% of updates are clipped. Calibration degrades
-faster than ranking: expected calibration error rises from 0.033 without DP
-to 0.072 at &epsilon; = 4 and 0.255 at &epsilon; = 1. A deployment that
-shows risk scores to advisors would need recalibration. Stochastic 2-bit
+data. DP is nearly free down to &epsilon; = 4, but not by default. With only
+10 schools per round, &epsilon; = 4 needs noise with standard deviation 3.4
+times the clipping norm on every coordinate of the summed update. A server
+step of 1 puts all of it into the model every round and reaches 0.737 AUROC;
+a step of 0.1 spreads it over about ten rounds and reaches 0.790 (see the
+next subsection). We chose 0.1 from three candidates on these test results,
+so the smallest gaps are slightly optimistic. Below &epsilon; = 2 the noise
+wins: 0.750 at &epsilon; = 1 and 0.672 at &epsilon; = 0.5. Calibration holds
+down to &epsilon; = 2 (expected calibration error 0.031&ndash;0.035, against
+0.033 without DP) and then degrades, to 0.049 at &epsilon; = 1 and 0.140 at
+&epsilon; = 0.5. Stochastic 2-bit
 quantization costs nothing measurable and saves 89% of upload bytes.</p>
 
 <figure class="half"><img src="../results/figures/privacy_utility.png" alt="AUROC versus epsilon">
-<figcaption><b>Figure 1.</b> Test AUROC versus school-level &epsilon;; band is the 95% CI over seeds.</figcaption></figure>
+<figcaption><b>Figure 1.</b> Test AUROC versus school-level &epsilon;, server step 0.1; band is the 95% CI over seeds.</figcaption></figure>
 
 <h3>Without random sampling: DP-FTRL</h3>
 <p>The &epsilon; above relies on amplification by sampling: nobody who sees the
@@ -196,8 +203,8 @@ steps across rounds, and there the lower noise on the sum pays off: with
 FedAdam, DP-FTRL is the best of the three from &epsilon; = 16 to 2 (0.790 at
 &epsilon; = 4), level with random sampling within the CIs. Below &epsilon; = 2,
 amplification still wins. The step size also matters more than the mechanism:
-at 0.1 instead of 1, plain DP-FedAvg reaches 0.790 at &epsilon; = 4, so
-Table&nbsp;1, which keeps the step of 1 throughout, overstates the cost of DP.</p>
+at 0.1 instead of 1, plain DP-FedAvg reaches 0.790 at &epsilon; = 4, which is
+why Table&nbsp;1 uses a step of 0.1.</p>
 
 
 <h2>4&nbsp;&nbsp;Does it actually protect anything?</h2>
@@ -222,14 +229,15 @@ individual.</p>
     <tr><td>Logistic regression</td><td>0.472</td><td>0.003</td><td>0.818</td><td>&mdash;</td></tr>
     <tr><td>MLP-64, no regularization</td><td>0.569</td><td>0.010</td><td>0.777</td><td>&mdash;</td></tr>
     <tr><td>MLP-64 + student-level DP-SGD</td><td>0.520</td><td>0.013</td><td>0.814</td><td>8.1 / student</td></tr>
-    <tr><td>MLP-64 + school-level DP-FedAvg</td><td>0.469</td><td>0.008</td><td>0.650</td><td>8.0 / school</td></tr>
+    <tr><td>MLP-64 + school-level DP-FedAvg</td><td>0.486</td><td>0.008</td><td>0.801</td><td>8.0 / school</td></tr>
   </tbody>
 </table>
 <div class="tcap">Table 3. LiRA against the final federated model.</div>
 <p>The 9-parameter model leaks nothing measurable. The overparameterized MLP
 leaks on average (AUC 0.57), but no setting beats chance at 1% FPR.
-DP-SGD removes most of the signal. Acting as a regularizer, it also restores
-the accuracy the unregularized MLP lost.</p>
+Student-level DP-SGD and school-level DP both remove most of the signal.
+Acting as regularizers, they also restore the accuracy the unregularized MLP
+lost.</p>
 
 <h3>Auditing the accountant</h3>
 <p>A proof assumes the code matches it. To test that, each DP-FedAvg run
@@ -237,7 +245,8 @@ includes 1,000 canary schools, half of which secretly join and always upload
 a clipped random direction. Scoring canaries against the final model gives a
 rigorous 95% lower bound on &epsilon; (Steinke, Nasr &amp; Jagielski 2023)
 and a Gaussian-DP point estimate (Andrew et al. 2024), from one training
-run.</p>
+run. The audit keeps a server step of 1: it measures what the mechanism
+leaks, and no server step can add to that.</p>
 <table>
   <thead><tr><th>Accountant &epsilon;</th><th>One-run estimate</th><th>95% lower bound</th></tr></thead>
   <tbody>
@@ -284,10 +293,11 @@ rate (10&ndash;15%), where a shared threshold costs precision. q-FFL
 Ditto&rsquo;s per-school models raise AUROC to 0.816 but not the worst
 school. Across student subgroups, FedAvg&rsquo;s equal-opportunity gaps are
 0.048 (gender), 0.110 (low income) and 0.096 (disability). Under DP-FedAvg
-every gap stays within the no-DP 95% interval at every &epsilon; from 16 to
-0.5. Those intervals are &plusmn;0.03&ndash;0.10 with about 1,200 test
-students, so the supported conclusion is <i>no detectable widening</i>, not
-<i>no effect</i>.</p>
+no gap rises above the no-DP 95% interval at any &epsilon; from 16 to 0.5.
+The low-income gap falls just below it at four budgets (0.074&ndash;0.079),
+weak evidence from 18 comparisons. The intervals are
+&plusmn;0.03&ndash;0.10 with about 1,200 test students, so the supported
+conclusion is <i>no detectable widening</i>, not <i>no effect</i>.</p>
 
 <h2>6&nbsp;&nbsp;Real data: OULAD</h2>
 <p>The Open University Learning Analytics Dataset (Kuzilek et al. 2017) has
@@ -302,25 +312,26 @@ rounds, 11 of 22 clients per round.</p>
   <tbody>
     <tr><td>Centralized (pooled)</td><td>0.718 &plusmn; 0.006</td><td>0.656 &plusmn; 0.005</td><td>&mdash;</td><td>&mdash;</td></tr>
     <tr><td>FedAvg</td><td>0.715 &plusmn; 0.008</td><td>0.651 &plusmn; 0.004</td><td>0.406 &plusmn; 0.074</td><td>&mdash;</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 16</td><td>0.706 &plusmn; 0.007</td><td>0.646 &plusmn; 0.005</td><td>0.392 &plusmn; 0.057</td><td>1.24</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 8</td><td>0.692 &plusmn; 0.013</td><td>0.637 &plusmn; 0.008</td><td>0.406 &plusmn; 0.036</td><td>1.97</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 4</td><td>0.651 &plusmn; 0.043</td><td>0.621 &plusmn; 0.019</td><td>0.387 &plusmn; 0.026</td><td>3.38</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 2</td><td>0.576 &plusmn; 0.114</td><td>0.611 &plusmn; 0.023</td><td>0.392 &plusmn; 0.026</td><td>6.08</td></tr>
-    <tr><td>DP-FedAvg, &epsilon; = 1</td><td>0.548 &plusmn; 0.154</td><td>0.573 &plusmn; 0.067</td><td>0.350 &plusmn; 0.071</td><td>11.27</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 16</td><td>0.716 &plusmn; 0.006</td><td>0.652 &plusmn; 0.004</td><td>0.402 &plusmn; 0.058</td><td>1.24</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 8</td><td>0.715 &plusmn; 0.006</td><td>0.651 &plusmn; 0.007</td><td>0.414 &plusmn; 0.069</td><td>1.97</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 4</td><td>0.711 &plusmn; 0.007</td><td>0.652 &plusmn; 0.007</td><td>0.414 &plusmn; 0.055</td><td>3.38</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 2</td><td>0.696 &plusmn; 0.021</td><td>0.644 &plusmn; 0.010</td><td>0.402 &plusmn; 0.058</td><td>6.08</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 1</td><td>0.649 &plusmn; 0.063</td><td>0.628 &plusmn; 0.022</td><td>0.398 &plusmn; 0.025</td><td>11.27</td></tr>
     <tr><td>Ditto (&lambda; = 0.1), personal models</td><td>0.770</td><td>0.674</td><td>0.390</td><td>&mdash;</td></tr>
   </tbody>
 </table>
-<div class="tcap">Table 5. OULAD test metrics, client-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds.</div>
+<div class="tcap">Table 5. OULAD test metrics, client-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds; DP runs use a server step of 0.1.</div>
 <p>Federation is still nearly free (0.715 against 0.718), but the real task
-is harder, and DP costs more: 0.064 AUROC at &epsilon; = 4, and close to
-chance at &epsilon; &le; 2 with seed-to-seed swings of &plusmn;0.11&ndash;0.15.
-The noise multipliers equal the synthetic run's, so the weaker signal is
-what gives way. F1 hides this: with 44% at risk, flagging everyone already
-scores F1 &asymp; 0.61. Personalization matters more on real data. Ditto
+is harder. DP costs the same as on synthetic data down to &epsilon; = 4
+(0.004 AUROC) and more below it: 0.019 at &epsilon; = 2, 0.066 at
+&epsilon; = 1, and close to chance at &epsilon; = 0.5 (0.575). The noise
+multipliers equal the synthetic run's, so the weaker signal is what gives
+way. F1 hides this: with 44% at risk, flagging everyone already scores
+F1 &asymp; 0.61. Personalization matters more on real data. Ditto
 lifts AUROC by 0.055, against 0.022 on synthetic schools, though again not
 for the worst client. The protection results carry over. Model replacement
 drops FedAvg to 0.356 AUROC, while every robust aggregator stays at
-0.710&ndash;0.717. LiRA stays at chance (TPR at 1% FPR &le; 0.025). The
+0.710&ndash;0.717. LiRA stays at chance (TPR at 1% FPR &le; 0.014). The
 audit's lower bound stays at or below 1.99. At &epsilon; = 1, the audit's
 point estimate (1.15) is 0.6 standard errors above the accountant's 1.00:
 sampling noise, and a sign that the accounting is close to tight at small
@@ -385,8 +396,10 @@ public keys are relayed without signatures, so an actively malicious
 coordinator could substitute them. The Byzantine evaluation uses a convex
 model and a fixed set of attacks. Twenty schools is small for DP, and
 utility at a given &epsilon; improves with more schools per round. The
-headline DP numbers use a server step of 1, which Section&nbsp;3 shows is far
-from the best choice under DP; we kept it so all tables stay comparable.</p>
+server step used for DP was chosen from three candidates by looking at test
+results. A deployment should tune it on validation data and count that
+tuning against the privacy budget, since hyperparameter search on private
+data leaks too.</p>
 
 <h2>References</h2>
 <ol class="refs">

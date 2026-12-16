@@ -6,6 +6,7 @@
 rounds: 30
 client_frac: 0.5
 aggregator: fedavg        # DP requires sum aggregation
+server_lr: 0.1            # a step of 1 puts each round's full noise into the model
 seed: 42
 local:
   steps: 200

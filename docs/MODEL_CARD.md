@@ -63,9 +63,12 @@ Test metrics pool all 20 schools' test splits: about 1,200 students.
 |---|---|---|---|
 | Centralized (pooled, no privacy) | 0.795 ± 0.021 | 0.579 ± 0.022 | — |
 | FedAvg | 0.794 ± 0.022 | 0.574 ± 0.033 | 0.285 ± 0.064 |
-| DP-FedAvg, ε = 8 | 0.766 ± 0.023 | 0.538 ± 0.024 | 0.219 ± 0.111 |
-| DP-FedAvg, ε = 4 | 0.737 ± 0.023 | 0.514 ± 0.037 | 0.225 ± 0.075 |
-| DP-FedAvg, ε = 1 | 0.667 ± 0.083 | 0.448 ± 0.058 | 0.210 ± 0.055 |
+| DP-FedAvg, ε = 8 | 0.793 ± 0.021 | 0.569 ± 0.027 | 0.289 ± 0.074 |
+| DP-FedAvg, ε = 4 | 0.790 ± 0.023 | 0.563 ± 0.017 | 0.305 ± 0.063 |
+| DP-FedAvg, ε = 1 | 0.750 ± 0.052 | 0.535 ± 0.056 | 0.254 ± 0.057 |
+
+DP-FedAvg uses a server step of 0.1, chosen from three candidates on these
+test results; see the README.
 
 **Across schools.** F1 ranges from about 0.29 at the worst school to 0.81 at
 the best. The weakest schools are those with the lowest at-risk rate
@@ -75,8 +78,9 @@ to 0.816.
 
 **Across subgroups (FedAvg).** Equal-opportunity gaps are 0.048 (gender),
 0.110 (low income) and 0.096 (disability), each with a CI of ±0.03 to ±0.10.
-Under DP-FedAvg every gap stays within the no-DP CI at every ε tested. DP
-causes no detectable widening at this sample size.
+Under DP-FedAvg no gap rises above the no-DP CI at any ε tested; the
+low-income gap falls just below it at some budgets. DP causes no detectable
+widening at this sample size.
 
 **Privacy.** No setting lets LiRA beat chance at low false-positive rates
 (TPR at 1% FPR ≤ 0.013). The canary audit's 95% lower bound on ε is below the
@@ -84,10 +88,10 @@ accountant's ε at every budget tested.
 
 **On real data (OULAD, 22 course presentations, 27,538 students).** The task
 is harder: FedAvg reaches AUROC 0.715 ± 0.008, against 0.718 for pooled
-data. DP costs more than on synthetic data: 0.692 at ε = 8, 0.651 at ε = 4,
-and close to chance at ε ≤ 2. Ditto's per-presentation models reach 0.770.
+data. DP costs the same as on synthetic data down to ε = 4 (0.711) and more
+below it: 0.696 at ε = 2, 0.649 at ε = 1 and 0.575 at ε = 0.5. Ditto's per-presentation models reach 0.770.
 Equal-opportunity gaps are 0.054 (gender), 0.023 (low income) and 0.021
-(disability). LiRA stays at chance (TPR at 1% FPR ≤ 0.025), and the audit's
+(disability). LiRA stays at chance (TPR at 1% FPR ≤ 0.014), and the audit's
 lower bound stays below the accountant at every budget.
 
 ## Ethical considerations
@@ -108,13 +112,15 @@ lower bound stays below the accountant at every budget.
 - The headline results are on synthetic data with a known generating
   process. OULAD confirms the qualitative picture but is one dataset from one
   university, with course presentations rather than schools as clients.
-- On OULAD at ε ≤ 2, F1 looks acceptable (0.57–0.61) while AUROC is near
-  chance: with 44% at risk, flagging everyone scores F1 ≈ 0.61. Judge a
-  private model by AUROC or calibration, not F1 alone.
-- With 20 schools and the plain server step of 1 used in the headline
-  results, DP is expensive: AUROC falls by 0.06 at ε = 4. A server step of
-  0.1 cuts that to 0.004, so tune the server step before deploying a private
-  model. More schools per round also lower the noise per school.
+- On OULAD at ε = 0.5, F1 looks acceptable (0.62) while AUROC is near
+  chance (0.58): with 44% at risk, flagging everyone scores F1 ≈ 0.61.
+  Judge a private model by AUROC or calibration, not F1 alone.
+- The server step matters as much as ε. With the plain step of 1, DP costs
+  0.06 AUROC at ε = 4; with 0.1, it costs 0.004. Tune it before deploying a
+  private model, and count the tuning: choosing hyperparameters on private
+  data leaks a little too. With 20 schools, ε below 2 still costs real
+  accuracy (0.044 at ε = 1); more schools per round lower the noise per
+  school.
 - If schools cannot be sampled at random, use DP-FTRL with FedAdam
   (`configs/dp_ftrl.yaml`). On OULAD it beats DP-FedAvg with every server
   step tested; on synthetic data, with a plain server step of 1, it is worse

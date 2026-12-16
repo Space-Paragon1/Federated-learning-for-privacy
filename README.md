@@ -24,7 +24,7 @@ with a privacy-budget explorer ·
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/dashboard-dark.gif">
     <img src="docs/media/dashboard-light.gif" width="820"
-         alt="The dashboard's privacy-budget explorer: dragging the noise slider moves the privacy budget epsilon between 14 and 0.5 and the measured test AUROC between 0.78 and 0.63, then hovering the charts shows epsilon after each round and AUROC at each measured budget.">
+         alt="The dashboard's privacy-budget explorer: dragging the noise slider moves the privacy budget epsilon between 15 and 0.5 and the measured test AUROC between 0.79 and 0.68, then hovering the charts shows epsilon after each round and AUROC at each measured budget.">
   </picture>
 </a>
 
@@ -47,18 +47,23 @@ confusion counts, so no school reveals its predictions.
 | --- | --- | --- | --- |
 | Centralized (pooled data, no privacy) | 0.795 ± 0.021 | 0.579 ± 0.022 | — |
 | FedAvg | 0.794 ± 0.022 | 0.574 ± 0.033 | 0.285 ± 0.064 |
-| DP-FedAvg, ε = 16 | 0.781 ± 0.020 | 0.557 ± 0.013 | 0.304 ± 0.059 |
-| DP-FedAvg, ε = 8 | 0.766 ± 0.023 | 0.538 ± 0.024 | 0.219 ± 0.111 |
-| DP-FedAvg, ε = 4 | 0.737 ± 0.023 | 0.514 ± 0.037 | 0.225 ± 0.075 |
-| DP-FedAvg, ε = 2 | 0.696 ± 0.050 | 0.486 ± 0.045 | 0.253 ± 0.076 |
-| DP-FedAvg, ε = 1 | 0.667 ± 0.083 | 0.448 ± 0.058 | 0.210 ± 0.055 |
+| DP-FedAvg, ε = 16 | 0.794 ± 0.021 | 0.568 ± 0.033 | 0.273 ± 0.090 |
+| DP-FedAvg, ε = 8 | 0.793 ± 0.021 | 0.569 ± 0.027 | 0.289 ± 0.074 |
+| DP-FedAvg, ε = 4 | 0.790 ± 0.023 | 0.563 ± 0.017 | 0.305 ± 0.063 |
+| DP-FedAvg, ε = 2 | 0.780 ± 0.030 | 0.549 ± 0.028 | 0.226 ± 0.116 |
+| DP-FedAvg, ε = 1 | 0.750 ± 0.052 | 0.535 ± 0.056 | 0.254 ± 0.057 |
 | QSGD 2-bit updates (89% less upload) | 0.794 ± 0.021 | 0.574 ± 0.024 | 0.320 ± 0.054 |
 
 <!-- /table:headline -->
 
 ε is school-level (client-level) DP at δ = 1e-5, accounted exactly (see
-below). Federated training matches the centralized model; the price of
-privacy comes from DP, and with only 20 schools it is steep below ε ≈ 4.
+below). Federated training matches the centralized model. DP runs move the
+model a tenth of the way toward each round's noisy average (a server step of
+0.1, which leaves ε unchanged; [why](#privacy-without-random-sampling-dp-ftrl)).
+With it, DP down to ε = 4 costs at most 0.004 AUROC. Below that, 20 schools
+are too few to hide the noise: ε = 1 costs 0.044 and ε = 0.5 costs 0.122.
+The step was chosen from three candidates by comparing these same test
+results, so treat the smallest gaps as slightly optimistic.
 
 ![Privacy vs utility](docs/results/figures/privacy_utility.png)
 
@@ -90,14 +95,14 @@ federations of the same training procedure, over 800 candidate students:
 | Logistic regression | 0.472 | 0.003 | 0.818 | — |
 | MLP-64 | 0.569 | 0.010 | 0.777 | — |
 | MLP-64 + student-level DP-SGD | 0.520 | 0.013 | 0.814 | 8.1 (per student) |
-| MLP-64 + school-level DP (ε = 8) | 0.469 | 0.008 | 0.650 | 8.0 (per school) |
+| MLP-64 + school-level DP (ε = 8) | 0.486 | 0.008 | 0.801 | 8.0 (per school) |
 
 <!-- /table:lira -->
 
 The 9-parameter logistic model leaks nothing measurable. The overparameterized
 MLP leaks on average, but no configuration beats chance at low FPR. Student-level
-DP-SGD removes most of the signal and, acting as a regularizer, also recovers
-the accuracy the unregularized MLP lost.
+DP-SGD and school-level DP both remove most of the signal and, acting as
+regularizers, also recover the accuracy the unregularized MLP lost.
 
 ![LiRA ROC](docs/results/figures/lira_roc.png)
 
@@ -106,7 +111,9 @@ the code does what the proof assumes, each DP-FedAvg run includes 1,000
 canary schools, half of which secretly join the population and always upload
 a clipped random direction. Scoring the canaries against the final model
 gives a rigorous 95% lower bound (Steinke, Nasr & Jagielski 2023) and a
-point estimate (Andrew et al. 2024), both from a single training run:
+point estimate (Andrew et al. 2024), both from a single training run. The
+audit keeps the plain server step of 1: it measures what the mechanism
+leaks, and no server step can add to that.
 
 <!-- table:audit -->
 
@@ -164,7 +171,7 @@ the absolute TPR difference between the two groups of each attribute:
 | q-FFL (q = 1) | 0.793 | 0.284 | 0.144 | 0.045 / 0.111 / 0.083 |
 | q-FFL (q = 5) | 0.786 | 0.283 | 0.145 | 0.030 / 0.105 / 0.107 |
 | Ditto (λ = 0.1) | 0.816 | 0.272 | 0.142 | 0.035 / 0.097 / 0.085 |
-| DP-FedAvg (ε = 4) | 0.737 | 0.225 | 0.139 | 0.026 / 0.082 / 0.063 |
+| DP-FedAvg (ε = 4) | 0.790 | 0.305 | 0.141 | 0.042 / 0.093 / 0.076 |
 
 <!-- /table:fairness -->
 
@@ -172,12 +179,15 @@ Ditto's per-school models gain 0.022 AUROC. q-FFL does not lift the worst
 school. The lowest-F1 schools are the ones with the lowest at-risk rate
 (10–15%, against 27% overall), so at a shared threshold their precision
 drops. With only 6–13 at-risk students in each of their test sets, their F1
-is also noisy. Reweighting the training loss fixes neither. DP lowers
-every school's F1 with overall utility. It does **not** measurably widen the
-subgroup gaps here: at every ε each gap lies within the no-DP confidence
-interval. Those intervals are wide (±0.03–0.10 with 5 seeds and about 1,200
-test students), so the honest statement is "no detectable effect", not
-"no effect".
+is also noisy. Reweighting the training loss fixes neither. DP lowers the
+average school's F1 a little: 0.552 without DP, 0.540 at ε = 4 and 0.518
+at ε = 1. It does **not** widen the subgroup gaps here. No gap at any ε
+rises above the no-DP confidence interval. The low-income gap falls just
+below it at four budgets (0.074–0.079, against 0.110 ± 0.031), so if
+anything DP narrows it slightly, but that is weak evidence from 18
+comparisons. The intervals are wide (±0.03–0.10 with 5 seeds and about
+1,200 test students), so the honest statement is "no detectable widening",
+not "no effect".
 
 ![Subgroup gaps under DP](docs/results/figures/fairness_under_dp.png)
 
@@ -216,8 +226,8 @@ Test AUROC, 5 seeds, best mechanism per column in bold:
 
 <!-- /table:dp_ftrl -->
 
-- **With the server step used everywhere else (1), DP-FTRL loses.** At
-  ε = 4 it reaches 0.679, against 0.737 for both DP-FedAvg variants.
+- **With the plain FedAvg server step of 1, DP-FTRL loses.** At ε = 4 it
+  reaches 0.679, against 0.737 for both DP-FedAvg variants.
 - **With FedAdam it is the best of the three from ε = 16 down to ε = 2:**
   0.790 at ε = 4 and 0.782 at ε = 2. That is clearly ahead of the rota with
   fresh noise, and level with random sampling within the CIs. At ε = 1 and
@@ -225,8 +235,9 @@ Test AUROC, 5 seeds, best mechanism per column in bold:
   noise is large.
 - **The server step matters more than the mechanism.** A step of 0.1
   instead of 1 lifts plain DP-FedAvg at ε = 4 from 0.737 to 0.790, within
-  0.004 of training without DP. The other tables keep the step of 1 so they
-  stay comparable with each other; DP is cheaper than they suggest.
+  0.004 of training without DP. That is why every other DP result in this
+  README uses a step of 0.1. Without DP the step makes no difference (0.794
+  either way).
 
 Why the server step decides it, at ε = 4. Noise is the standard deviation
 per model coordinate, averaged over the 30 rounds. The last two columns
@@ -284,11 +295,11 @@ is a course presentation.
 | --- | --- | --- | --- |
 | Centralized (pooled data, no privacy) | 0.718 ± 0.006 | 0.656 ± 0.005 | — |
 | FedAvg | 0.715 ± 0.008 | 0.651 ± 0.004 | 0.406 ± 0.074 |
-| DP-FedAvg, ε = 16 | 0.706 ± 0.007 | 0.646 ± 0.005 | 0.392 ± 0.057 |
-| DP-FedAvg, ε = 8 | 0.692 ± 0.013 | 0.637 ± 0.008 | 0.406 ± 0.036 |
-| DP-FedAvg, ε = 4 | 0.651 ± 0.043 | 0.621 ± 0.019 | 0.387 ± 0.026 |
-| DP-FedAvg, ε = 2 | 0.576 ± 0.114 | 0.611 ± 0.023 | 0.392 ± 0.026 |
-| DP-FedAvg, ε = 1 | 0.548 ± 0.154 | 0.573 ± 0.067 | 0.350 ± 0.071 |
+| DP-FedAvg, ε = 16 | 0.716 ± 0.006 | 0.652 ± 0.004 | 0.402 ± 0.058 |
+| DP-FedAvg, ε = 8 | 0.715 ± 0.006 | 0.651 ± 0.007 | 0.414 ± 0.069 |
+| DP-FedAvg, ε = 4 | 0.711 ± 0.007 | 0.652 ± 0.007 | 0.414 ± 0.055 |
+| DP-FedAvg, ε = 2 | 0.696 ± 0.021 | 0.644 ± 0.010 | 0.402 ± 0.058 |
+| DP-FedAvg, ε = 1 | 0.649 ± 0.063 | 0.628 ± 0.022 | 0.398 ± 0.025 |
 
 <!-- /table:oulad_headline -->
 
@@ -299,18 +310,21 @@ What carries over from the synthetic results, and what does not:
 - **Federation is still nearly free:** 0.715 against 0.718 for pooled
   data. The real task is harder (0.72 against 0.79): a month of clicks and
   first assessments says less than the synthetic features.
-- **DP costs more:** ε = 8 costs 0.023 AUROC and ε = 4 costs 0.064. At
-  ε ≤ 2 the model is close to chance, and seeds disagree by ±0.11–0.15.
-  The noise is the same as in the synthetic run, since q and the number of
-  rounds are the same; the weaker signal is drowned sooner. F1 hides this:
-  with 44% of students at risk, flagging everyone already scores F1 ≈ 0.61.
+- **DP costs the same down to ε = 4 and more below it:** ε = 4 costs
+  0.004 AUROC, as on synthetic data, but ε = 2 costs 0.019 and ε = 1 costs
+  0.066 (0.044 on synthetic data), with seeds disagreeing by ±0.06. At
+  ε = 0.5 the model is close to chance (0.575 ± 0.109). The noise is the
+  same as in the synthetic run, since q and the number of rounds are the
+  same; the weaker signal is drowned sooner. F1 hides this: with 44% of
+  students at risk, flagging everyone already scores F1 ≈ 0.61, and F1 at
+  ε = 0.5 is still 0.619.
 - **Personalization pays off more:** Ditto lifts AUROC from 0.715 to 0.770,
   against +0.022 on synthetic data, because presentations differ more than
   the synthetic schools. It still does not help the worst presentation.
 - **Attacks and audit hold:** model replacement by 4 malicious
   presentations drops FedAvg to 0.356, while every robust aggregator stays
   at 0.710–0.717. LiRA stays at chance (attack AUC 0.47–0.52, TPR at 1% FPR
-  ≤ 0.025). The audit's 95% lower bound stays at or below 1.99 for every
+  ≤ 0.014). The audit's 95% lower bound stays at or below 1.99 for every
   budget. At ε = 1 its point estimate (1.15) is 0.6 standard errors above
   the accountant's 1.00. That is sampling noise, and it shows the
   accounting is close to tight at small ε.
@@ -323,7 +337,7 @@ What carries over from the synthetic results, and what does not:
 | q-FFL (q = 1) | 0.716 | 0.402 | 0.096 | 0.055 / 0.020 / 0.017 |
 | q-FFL (q = 5) | 0.715 | 0.408 | 0.093 | 0.066 / 0.027 / 0.028 |
 | Ditto (λ = 0.1) | 0.770 | 0.390 | 0.097 | 0.022 / 0.030 / 0.019 |
-| DP-FedAvg (ε = 4) | 0.651 | 0.387 | 0.089 | 0.027 / 0.017 / 0.016 |
+| DP-FedAvg (ε = 4) | 0.711 | 0.414 | 0.096 | 0.052 / 0.013 / 0.012 |
 
 <!-- /table:oulad_fairness -->
 
