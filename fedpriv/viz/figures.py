@@ -159,9 +159,14 @@ def fig_leakage(results: dict, out: Path) -> None:
     rows = results.get("gradient_leakage")
     if not rows:
         return
-    by_batch = [r for r in rows if r["noise_std"] == 0]
-    by_noise = [r for r in rows if r["batch_size"] == 1]
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6), sharey=True)
+    one_step = [r for r in rows if r.get("local_steps", 1) == 1]
+    by_batch = [r for r in one_step if r["noise_std"] == 0]
+    by_noise = [r for r in one_step if r["batch_size"] == 1]
+    by_steps = {b: sorted((r for r in rows if r["noise_std"] == 0 and r["batch_size"] == b),
+                          key=lambda r: r["local_steps"])
+                for b in sorted({r["batch_size"] for r in rows if r.get("local_steps", 1) > 1})}
+    n_panels = 3 if by_steps else 2
+    fig, axes = plt.subplots(1, n_panels, figsize=(4.6 * n_panels, 3.6), sharey=True)
     for ax, data, key, xlabel, title in [
         (axes[0], by_batch, "batch_size", "records behind one upload (batch size, log scale)",
          "Larger batches blur the reconstruction"),
@@ -180,6 +185,16 @@ def fig_leakage(results: dict, out: Path) -> None:
         ax.set_xlabel(xlabel)
         ax.set_title(title)
         ax.set_ylim(-0.1, 1.05)
+    if by_steps:
+        ax = axes[2]
+        for i, (bsz, data) in enumerate(by_steps.items()):
+            xs = [r["local_steps"] for r in data]
+            ax.plot(xs, [r["frac_recovered"] for r in data], color=SERIES[2 + i], marker="o",
+                    label=f"batch {bsz}: records recovered")
+        _plain_log_x(ax, sorted({r["local_steps"] for d in by_steps.values() for r in d}))
+        ax.set_xlabel("local steps before upload (log scale)")
+        ax.set_title("More local steps do not hide one record")
+        ax.legend(loc="center right")
     axes[0].legend(loc="upper right")
     _save(fig, out / "gradient_leakage.png")
 

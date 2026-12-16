@@ -68,10 +68,10 @@ Goal: every number in the README is defensible.
 
 ## Phase 5: Presentation
 
-- [ ] Benchmark tables generated into the README from results, plus a headline figure.
-- [ ] Hosted interactive dashboard (GitHub Pages) with a privacy-budget explorer.
-- [ ] Short technical report (paper-style PDF), threat model, model card and datasheet.
-- [ ] Resume bullets backed by the measured numbers.
+- [x] Benchmark tables generated into the README from results, plus a headline figure. *(A test fails if the README drifts from the results.)*
+- [ ] Hosted interactive dashboard (GitHub Pages) with a privacy-budget explorer. *(Built: `docs/index.html`; hosting waits on enabling Pages.)*
+- [x] Short technical report (paper-style PDF), threat model, model card and datasheet.
+- [x] Resume bullets backed by the measured numbers.
 
 ---
 

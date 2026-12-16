@@ -57,3 +57,14 @@ def test_attack_sample_counts(n, rng):
     y = np.ones(n)
     res = loss_threshold_attack(model, np.zeros(4), x, y, x, y, rng, n_samples=1000)
     assert res.n_members == res.n_nonmembers == n
+
+
+def test_multi_step_update_of_one_record_still_inverts(rng):
+    """Every logistic-regression step moves w along x and b by the same scalar,
+    so Δw/Δb = x however many local steps run (without L2)."""
+    x = rng.normal(size=(200, 6))
+    y = (rng.random(200) < 0.4).astype(float)
+    theta = rng.normal(0, 0.1, size=7)
+    for steps in (1, 25):
+        rep = gradient_leakage(theta, x, y, rng, batch_size=1, local_steps=steps, n_trials=20)
+        assert rep.frac_recovered == 1.0

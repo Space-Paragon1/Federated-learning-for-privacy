@@ -204,7 +204,8 @@ def exp_gradient_leakage(ctx: Context) -> None:
                          n_trials=20 if ctx.quick else 100)
     ctx.results["gradient_leakage"] = rows
     for r in rows:
-        print(f"  batch={r['batch_size']:<4d} client noise={r['noise_std']:<6g} "
+        print(f"  batch={r['batch_size']:<4d} steps={r['local_steps']:<4d} "
+              f"client noise={r['noise_std']:<6g} "
               f"best-match cosine {r['mean_best_cosine']:.3f}  recovered {r['frac_recovered']:.0%}")
 
 

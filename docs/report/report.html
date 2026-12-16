@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What Privacy Costs in Federated Student Early Warning</title>
+<style>
+  @page { size: letter; margin: 0.8in 0.85in; }
+  :root { --ink: #191919; --ink-2: #555; --rule: #cfcfcf; --accent: #1757ac; }
+  html { font-family: Charter, "Bitstream Charter", Georgia, "Times New Roman", serif;
+         font-size: 10.5pt; line-height: 1.42; color: var(--ink); }
+  body { max-width: 6.8in; margin: 0 auto; }
+  h1 { font-size: 17pt; line-height: 1.2; margin: 0 0 6pt; text-align: center; }
+  .byline { text-align: center; color: var(--ink-2); margin-bottom: 14pt; }
+  .abstract { margin: 0 0.35in 14pt; font-size: 9.8pt; }
+  .abstract b { font-variant: small-caps; letter-spacing: 0.03em; }
+  h2 { font-size: 12pt; margin: 16pt 0 4pt; break-after: avoid; }
+  h3 { font-size: 10.5pt; font-style: italic; font-weight: normal; margin: 10pt 0 2pt;
+       break-after: avoid; }
+  p { margin: 0 0 6pt; text-align: justify; hyphens: auto; }
+  figure { margin: 8pt 0 10pt; break-inside: avoid; text-align: center; }
+  figure img { max-width: 100%; }
+  figure.half img { max-width: 78%; }
+  figcaption { font-size: 9pt; color: var(--ink-2); text-align: left; margin-top: 3pt; }
+  figcaption b { color: var(--ink); }
+  table { border-collapse: collapse; margin: 6pt auto 4pt; font-size: 9.2pt;
+          break-inside: avoid; font-variant-numeric: tabular-nums; }
+  thead th { border-top: 1.2pt solid var(--ink); border-bottom: 0.6pt solid var(--ink);
+             padding: 2pt 7pt; text-align: right; font-weight: 600; }
+  thead th:first-child, tbody td:first-child { text-align: left; }
+  tbody td { padding: 1.5pt 7pt; text-align: right; }
+  tbody tr:last-child td { border-bottom: 1.2pt solid var(--ink); }
+  .tcap { font-size: 9pt; color: var(--ink-2); text-align: center; margin-bottom: 8pt; }
+  code { font-family: Menlo, Consolas, monospace; font-size: 8.8pt; }
+  ul, ol { margin: 2pt 0 6pt; padding-left: 18pt; }
+  ol.refs { font-size: 8.8pt; padding-left: 16pt; }
+  ol.refs li { margin-bottom: 2pt; }
+  .note { font-size: 9pt; color: var(--ink-2); }
+</style>
+</head>
+<body>
+
+<h1>What Privacy Costs in Federated Student Early Warning:<br>
+DP, Secure Aggregation, Robustness and Fairness, Measured</h1>
+<div class="byline">Alex Umeasalugo &middot; <code>github.com/Space-Paragon1/Federated-learning-for-privacy</code></div>
+
+<div class="abstract">
+<p><b>Abstract.</b> Schools want early-warning models that flag students at
+risk of dropping out, but cannot pool student records. We build
+<code>fedpriv</code>, a federated learning system that trains such a model
+across schools, and measure what each privacy mechanism costs and what it
+protects against. Across 20 heterogeneous schools, FedAvg matches a
+centralized model (AUROC 0.794 vs 0.795). School-level DP-FedAvg with exact
+RDP accounting costs 0.06 AUROC at &epsilon; = 4 and 0.13 at &epsilon; = 1. A
+one-run canary audit never finds more leakage than the accountant proves.
+LiRA membership inference stays at chance at low false-positive rates.
+Model replacement by 4 malicious schools drops FedAvg to 0.30 AUROC, while
+every robust aggregator holds at 0.78&ndash;0.79. SCAFFOLD removes client
+drift entirely, but neither adaptive server optimizers nor q-FFL help the
+weakest schools. DP does not detectably widen subgroup equal-opportunity
+gaps. Secure aggregation runs over HTTP with encrypted share relay and
+dropout recovery, and the networked system reproduces the simulator to
+10<sup>&minus;9</sup>.</p>
+</div>
+
+<h2>1&nbsp;&nbsp;Setting</h2>
+<p>Each school is a federated client holding student records with eight
+engagement and performance features. The task is binary: is the student at
+risk (27% prevalence)? Because the records are synthetic, the ground truth
+is known. The 20 schools range from 106 to 494 students and from 10% to 52%
+at-risk, and differ in feature distributions (covariate shift) and in their
+true risk coefficients (concept shift). Gender, low income and disability
+are generated for evaluation only. They are never model inputs, but
+low-income students are concentrated in high-deprivation schools and have
+lower engagement features, so fairness is not trivially satisfied. Every
+school makes its own stratified 70/10/20 split. Results are means over 5
+seeds with Student-<i>t</i> 95% intervals, over 30 rounds with 10 of 20
+schools per round.</p>
+
+<p><b>Evaluation without pooling.</b> The decision threshold is chosen to
+maximise F1 on validation data. Each school sends only its confusion
+counts over a 99-point threshold grid; their sum equals the pooled confusion
+matrix, so no prediction leaves a school. At 27% prevalence the default
+0.5 threshold is a poor choice: FedAvg&rsquo;s F1 is 0.499 there, against
+0.574 at the federated threshold.</p>
+
+<h2>2&nbsp;&nbsp;Threat model and mechanisms</h2>
+<p>We separate two privacy units. <b>School-level DP</b> (DP-FedAvg) protects
+whether a school took part at all, against anyone who sees the intermediate
+or final models. The coordinator Poisson-samples schools at rate
+<i>q</i>, clips each update to norm <i>C</i>, adds
+N(0,&nbsp;&sigma;<sup>2</sup><i>C</i><sup>2</sup>) to the sum, and divides by
+the expected count <i>qN</i>. Dividing by the realized count would leak
+participation. <b>Student-level DP</b> (DP-SGD inside each school) protects
+one record even from the coordinator. We account both with exact R&eacute;nyi DP
+of the Poisson-subsampled Gaussian and the tight RDP-to-(&epsilon;,&delta;)
+conversion, cross-checked against Google&rsquo;s <code>dp-accounting</code>.
+The project&rsquo;s first accountant used &alpha;<i>q</i><sup>2</sup>/(2&sigma;<sup>2</sup>),
+which is not a valid bound at <i>q</i> = 0.5. It under-reported &epsilon; by up
+to 2.2&times; (41.5 reported, 90.1 true, at &sigma; = 0.5 over 30 rounds).</p>
+
+<p><b>Secure aggregation</b> (Bonawitz et al. 2017) hides individual updates
+from an honest-but-curious coordinator:</p>
+<ul>
+  <li>key agreement with X25519, and masks expanded from them with ChaCha20;</li>
+  <li>fixed-point arithmetic over &#8484;/2<sup>64</sup>;</li>
+  <li>Shamir <i>t</i>-of-<i>n</i> sharing so the round survives dropouts.</li>
+</ul>
+<p>For weighted FedAvg under secure aggregation, each school sends
+[<i>n<sub>k</sub></i>&Delta;<sub><i>k</i></sub>, <i>n<sub>k</sub></i>] so the
+coordinator can finish from the sum alone. <b>Robust aggregation</b>
+(coordinate median, trimmed mean, Krum, Multi-Krum, norm bounding) defends
+against malicious schools. It needs individual updates, so the system refuses
+to combine it with secure aggregation rather than silently weakening either.</p>
+
+<h2>3&nbsp;&nbsp;Privacy versus utility</h2>
+<table>
+  <thead><tr><th>Setting</th><th>AUROC</th><th>F1</th><th>Worst-school F1</th><th>&sigma;</th></tr></thead>
+  <tbody>
+    <tr><td>Centralized (pooled)</td><td>0.795 &plusmn; 0.021</td><td>0.579 &plusmn; 0.022</td><td>&mdash;</td><td>&mdash;</td></tr>
+    <tr><td>FedAvg</td><td>0.794 &plusmn; 0.022</td><td>0.574 &plusmn; 0.033</td><td>0.285 &plusmn; 0.064</td><td>&mdash;</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 16</td><td>0.781 &plusmn; 0.020</td><td>0.557 &plusmn; 0.013</td><td>0.304 &plusmn; 0.059</td><td>1.24</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 8</td><td>0.766 &plusmn; 0.023</td><td>0.538 &plusmn; 0.024</td><td>0.219 &plusmn; 0.111</td><td>1.97</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 4</td><td>0.737 &plusmn; 0.023</td><td>0.514 &plusmn; 0.037</td><td>0.225 &plusmn; 0.075</td><td>3.38</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 2</td><td>0.696 &plusmn; 0.050</td><td>0.486 &plusmn; 0.045</td><td>0.253 &plusmn; 0.076</td><td>6.08</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 1</td><td>0.667 &plusmn; 0.083</td><td>0.448 &plusmn; 0.058</td><td>0.210 &plusmn; 0.055</td><td>11.27</td></tr>
+    <tr><td>QSGD 2-bit (89% less upload)</td><td>0.794 &plusmn; 0.021</td><td>0.574 &plusmn; 0.024</td><td>0.320 &plusmn; 0.054</td><td>&mdash;</td></tr>
+  </tbody>
+</table>
+<div class="tcap">Table 1. Test metrics, school-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds.</div>
+
+<p>Federation itself is free: FedAvg is within 0.001 AUROC of pooling the
+data. DP is not. With only 10 schools per round, &epsilon; = 4 needs noise with
+standard deviation 3.4 times the clipping norm on every coordinate of the
+summed update, and 38% of updates are clipped. Calibration degrades
+faster than ranking: expected calibration error rises from 0.033 without DP
+to 0.072 at &epsilon; = 4 and 0.255 at &epsilon; = 1. A deployment that
+shows risk scores to advisors would need recalibration. Stochastic 2-bit
+quantization costs nothing measurable and saves 89% of upload bytes.</p>
+
+<figure class="half"><img src="../results/figures/privacy_utility.png" alt="AUROC versus epsilon">
+<figcaption><b>Figure 1.</b> Test AUROC versus school-level &epsilon;; band is the 95% CI over seeds.</figcaption></figure>
+
+<h2>4&nbsp;&nbsp;Does it actually protect anything?</h2>
+<h3>Update inversion</h3>
+<p>For logistic regression a single-record update returns the record exactly
+(<i>x&#770;</i> = &Delta;<i>w</i>/&Delta;<i>b</i>). It still does after 100
+local steps, because every step moves <i>w</i> along <i>x</i> and <i>b</i> by
+the same scalar. So multi-step FedAvg is no defense for a tiny school.
+Batching is: with 16 students behind an update, no record is recovered at
+1 local step or at 100, and larger batches stay at 2% or below. Client-side noise of standard deviation 0.1
+removes even the single-record case.</p>
+<figure><img src="../results/figures/gradient_leakage.png" alt="Update inversion">
+<figcaption><b>Figure 2.</b> Share of 100 trials in which the analytic inversion matches a real record (cosine &ge; 0.95), by batch size, client-side noise and local steps.</figcaption></figure>
+
+<h3>Membership inference</h3>
+<p>We run LiRA (Carlini et al. 2022) with 16 shadow federations over 800
+candidate students, and report TPR at low FPR, which is what matters for an
+individual.</p>
+<table>
+  <thead><tr><th>Global model</th><th>Attack AUC</th><th>TPR @ 1% FPR</th><th>Model AUROC</th><th>&epsilon;</th></tr></thead>
+  <tbody>
+    <tr><td>Logistic regression</td><td>0.472</td><td>0.003</td><td>0.818</td><td>&mdash;</td></tr>
+    <tr><td>MLP-64, no regularization</td><td>0.569</td><td>0.010</td><td>0.777</td><td>&mdash;</td></tr>
+    <tr><td>MLP-64 + student-level DP-SGD</td><td>0.520</td><td>0.013</td><td>0.814</td><td>8.1 / student</td></tr>
+    <tr><td>MLP-64 + school-level DP-FedAvg</td><td>0.469</td><td>0.008</td><td>0.650</td><td>8.0 / school</td></tr>
+  </tbody>
+</table>
+<div class="tcap">Table 2. LiRA against the final federated model.</div>
+<p>The 9-parameter model leaks nothing measurable. The overparameterized MLP
+leaks on average (AUC 0.57), but no setting beats chance at 1% FPR.
+DP-SGD removes most of the signal. Acting as a regularizer, it also restores
+the accuracy the unregularized MLP lost.</p>
+
+<h3>Auditing the accountant</h3>
+<p>A proof assumes the code matches it. To test that, each DP-FedAvg run
+includes 1,000 canary schools, half of which secretly join and always upload
+a clipped random direction. Scoring canaries against the final model gives a
+rigorous 95% lower bound on &epsilon; (Steinke, Nasr &amp; Jagielski 2023)
+and a Gaussian-DP point estimate (Andrew et al. 2024), from one training
+run.</p>
+<table>
+  <thead><tr><th>Accountant &epsilon;</th><th>One-run estimate</th><th>95% lower bound</th></tr></thead>
+  <tbody>
+    <tr><td>16</td><td>5.68</td><td>2.02</td></tr>
+    <tr><td>8</td><td>4.25</td><td>1.30</td></tr>
+    <tr><td>4</td><td>2.65</td><td>0.85</td></tr>
+    <tr><td>2</td><td>1.37</td><td>0.32</td></tr>
+    <tr><td>1</td><td>0.83</td><td>0.46</td></tr>
+  </tbody>
+</table>
+<div class="tcap">Table 3. Empirical privacy of DP-FedAvg, 1,000 canaries per run.</div>
+<p>The empirical leakage never exceeds the proven bound. A bug in clipping,
+sampling or noise scaling would show up here as a lower bound above the
+accountant&rsquo;s &epsilon;. The gap at large &epsilon; is expected: the
+accountant assumes an adversary who sees every intermediate model, while the
+audit sees only the last one.</p>
+
+<h3>Malicious schools</h3>
+<p>Four of 20 schools are compromised for the whole run. Model replacement
+(scaling) drops FedAvg from 0.794 to 0.303 AUROC, and large Gaussian updates
+drop it to 0.735. Every robust rule holds at 0.78&ndash;0.79 under all seven
+attacks, including ALIE and IPM, which are designed to slip past them. Krum
+costs about 0.01 AUROC when nobody attacks, because it keeps one update.</p>
+<figure class="half"><img src="../results/figures/byzantine_robustness.png" alt="Byzantine matrix">
+<figcaption><b>Figure 3.</b> Test AUROC for each attack &times; aggregator, 20% malicious schools.</figcaption></figure>
+
+<h2>5&nbsp;&nbsp;Heterogeneity and fairness</h2>
+<p><b>Client drift.</b> As the schools&rsquo; true coefficients diverge
+(concept shift 0 &rarr; 2), FedAvg&rsquo;s excess training loss over the
+pooled optimum grows from 3.6 to 11.0&times;10<sup>&minus;3</sup>. FedProx
+halves it. SCAFFOLD removes it: excess loss is 0 to machine precision at
+every shift and seed. That holds only once the control variates are weighted
+by school size, which matches the weighting of the objective; with an
+unweighted average SCAFFOLD converged to a biased point. FedAdam and
+FedYogi do not help, since they address conditioning, not drift. Test AUROC
+falls from 0.81 to about 0.74 for every algorithm, because no single global
+model fits schools whose true models differ.</p>
+<figure class="half"><img src="../results/figures/heterogeneity.png" alt="Client drift">
+<figcaption><b>Figure 4.</b> Excess training loss versus concept shift, 95% CI over seeds.</figcaption></figure>
+
+<p><b>Fairness.</b> The lowest-F1 schools are those with the lowest at-risk
+rate (10&ndash;15%), where a shared threshold costs precision. q-FFL
+(<i>q</i> = 1, 5) does not raise the worst school&rsquo;s F1 (0.283&ndash;0.285).
+Ditto&rsquo;s per-school models raise AUROC to 0.816 but not the worst
+school. Across student subgroups, FedAvg&rsquo;s equal-opportunity gaps are
+0.048 (gender), 0.110 (low income) and 0.096 (disability). Under DP-FedAvg
+every gap stays within the no-DP 95% interval at every &epsilon; from 16 to
+0.5. Those intervals are &plusmn;0.03&ndash;0.10 with about 1,200 test
+students, so the supported conclusion is <i>no detectable widening</i>, not
+<i>no effect</i>.</p>
+
+<h2>6&nbsp;&nbsp;A networked system</h2>
+<p>The coordinator and the schools run as separate processes and talk JSON over
+HTTP:</p>
+<ul>
+  <li>Schools register with their feature sufficient statistics (federated
+  standardization) and long-poll for tasks.</li>
+  <li>Each round has a deadline. Late updates are rejected as stale, and
+  round-tagged messages make retries idempotent.</li>
+  <li>At the end, schools send confusion counts plus a 1,000-bin score
+  histogram per label. The coordinator gets pooled F1 and AUROC exact to the
+  bin width without seeing any prediction.</li>
+</ul>
+<p>Aggregation, DP and accounting are the simulator&rsquo;s own functions. On
+the same data with full participation, the networked run reaches the
+simulator&rsquo;s parameters to 10<sup>&minus;9</sup>.</p>
+<p>With secure aggregation enabled, each round runs the four protocol stages
+over HTTP, each with its own deadline:</p>
+<ol>
+  <li>Schools advertise two X25519 keys.</li>
+  <li>They send each other Shamir shares, encrypted with ChaCha20-Poly1305
+  and relayed by the coordinator, which cannot read them.</li>
+  <li>They upload masked updates.</li>
+  <li>They reveal just enough shares to strip the masks.</li>
+</ol>
+<p>A school that stalls after sharing keys has its masks rebuilt from the
+others&rsquo; shares. Schools refuse to unmask if the coordinator claims
+fewer than <i>t</i> survivors or names a school that never shared keys. Both
+requests would expose a single update. Costs at this model size: with 4
+schools and 9 parameters, a round moves about 7.4 KB, against 288 B without
+secure aggregation. Keys and shares grow as <i>O</i>(<i>n</i><sup>2</sup>)
+but do not depend on model size, and masked inputs cost the same 8 bytes per
+parameter as plain ones, so for real models the overhead is small. A Docker
+Compose file defines the same deployment with one container per school, each
+mounting only its own CSV.</p>
+
+<h2>7&nbsp;&nbsp;Limitations</h2>
+<p>All headline results are on synthetic data. A loader for the Open
+University Learning Analytics Dataset (32,593 students, 22 course
+presentations as clients, a leakage-safe 28-day cutoff) is included, but
+not yet evaluated. Secure aggregation is the honest-but-curious variant:
+public keys are relayed without signatures, so an actively malicious
+coordinator could substitute them. The Byzantine evaluation uses a convex
+model and a fixed set of attacks. Twenty schools is small for DP, and
+utility at a given &epsilon; improves with more schools per round.</p>
+
+<h2>References</h2>
+<ol class="refs">
+  <li>Abadi et al. Deep Learning with Differential Privacy. CCS 2016.</li>
+  <li>Andrew et al. One-shot Empirical Privacy Estimation for Federated Learning. ICLR 2024.</li>
+  <li>Balle et al. Hypothesis Testing Interpretations and R&eacute;nyi Differential Privacy. AISTATS 2020.</li>
+  <li>Baruch, Baruch &amp; Goldberg. A Little Is Enough: Circumventing Defenses for Distributed Learning. NeurIPS 2019.</li>
+  <li>Blanchard et al. Machine Learning with Adversaries: Byzantine Tolerant Gradient Descent. NeurIPS 2017.</li>
+  <li>Bonawitz et al. Practical Secure Aggregation for Privacy-Preserving Machine Learning. CCS 2017.</li>
+  <li>Carlini et al. Membership Inference Attacks From First Principles. IEEE S&amp;P 2022.</li>
+  <li>Karimireddy et al. SCAFFOLD: Stochastic Controlled Averaging for Federated Learning. ICML 2020.</li>
+  <li>Kuzilek, Hlosta &amp; Zdrahal. Open University Learning Analytics Dataset. Scientific Data 2017.</li>
+  <li>Li et al. Federated Optimization in Heterogeneous Networks (FedProx). MLSys 2020.</li>
+  <li>Li, Sanjabi, Beirami &amp; Smith. Fair Resource Allocation in Federated Learning (q-FFL). ICLR 2020.</li>
+  <li>Li, Hu, Beirami &amp; Smith. Ditto: Fair and Robust Federated Learning Through Personalization. ICML 2021.</li>
+  <li>McMahan et al. Communication-Efficient Learning of Deep Networks from Decentralized Data. AISTATS 2017.</li>
+  <li>McMahan, Ramage, Talwar &amp; Zhang. Learning Differentially Private Recurrent Language Models. ICLR 2018.</li>
+  <li>Mironov, Talwar &amp; Zhang. R&eacute;nyi Differential Privacy of the Sampled Gaussian Mechanism. 2019.</li>
+  <li>Reddi et al. Adaptive Federated Optimization. ICLR 2021.</li>
+  <li>Steinke, Nasr &amp; Jagielski. Privacy Auditing with One (1) Training Run. NeurIPS 2023.</li>
+  <li>Xie, Koyejo &amp; Gupta. Fall of Empires: Breaking Byzantine-Tolerant SGD by Inner Product Manipulation. UAI 2020.</li>
+</ol>
+<p class="note">Every number in this report comes from
+<code>docs/results/experiment_results.json</code>, produced by
+<code>fedpriv experiment</code> (5 seeds, about 10 minutes on a laptop CPU).</p>
+
+</body>
+</html>

@@ -43,6 +43,9 @@ fedpriv = "fedpriv.cli:main"
 [tool.setuptools.packages.find]
 include = ["fedpriv*"]
 
+[tool.setuptools.package-data]
+fedpriv = ["viz/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

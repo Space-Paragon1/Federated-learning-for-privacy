@@ -1,4 +1,4 @@
-.PHONY: install test lint format data train experiment figures net-demo docker-demo clean
+.PHONY: install test lint format data train experiment figures docs report net-demo docker-demo clean
 
 install:      ## editable install with dev extras
 	pip install -e ".[dev]"
@@ -23,6 +23,16 @@ experiment:   ## full multi-seed suite -> results/
 
 figures:
 	python -m fedpriv.viz.figures results/experiment_results.json
+
+docs:         ## refresh README tables, figures and the dashboard from docs/results
+	python -m fedpriv.viz.figures docs/results/experiment_results.json
+	python -m fedpriv.viz.tables docs/results/experiment_results.json README.md
+	python -m fedpriv.viz.dashboard docs/results/experiment_results.json docs/index.html
+
+CHROME ?= "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+report:       ## render docs/report/report.html to PDF with headless Chrome
+	$(CHROME) --headless=new --disable-gpu --no-pdf-header-footer \
+		--print-to-pdf="$(CURDIR)/docs/report/fedpriv-report.pdf" "file://$(CURDIR)/docs/report/report.html"
 
 net-demo:     ## coordinator + one OS process per school, over HTTP on localhost
 	fedpriv net-demo --clients 8 --rounds 20 --secure-agg --straggler 7 --round-timeout 3

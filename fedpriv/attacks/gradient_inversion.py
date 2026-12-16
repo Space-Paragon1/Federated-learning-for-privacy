@@ -102,10 +102,14 @@ def gradient_leakage(theta: np.ndarray, x: np.ndarray, y: np.ndarray, rng: np.ra
 
 def leakage_sweep(theta: np.ndarray, x: np.ndarray, y: np.ndarray, rng: np.random.Generator,
                   batch_sizes=(1, 4, 16, 64, 256), noise_levels=(0.0, 0.001, 0.01, 0.1),
+                  steps_levels=(10, 100), steps_batches=(1, 16),
                   local_steps: int = 1, lr: float = 0.05, n_trials: int = 50) -> list[dict]:
-    """Leakage as a function of batch size (no noise) and client-side noise (batch 1)."""
+    """Leakage vs batch size (no noise), client-side noise (batch 1), and the
+    number of local steps (FedSGD's one step vs multi-step FedAvg)."""
     out = [gradient_leakage(theta, x, y, rng, b, local_steps, lr, 0.0, n_trials).to_dict()
            for b in batch_sizes]
     out += [gradient_leakage(theta, x, y, rng, 1, local_steps, lr, s, n_trials).to_dict()
             for s in noise_levels if s > 0]
+    out += [gradient_leakage(theta, x, y, rng, b, k, lr, 0.0, n_trials).to_dict()
+            for b in steps_batches for k in steps_levels if k != local_steps]
     return out

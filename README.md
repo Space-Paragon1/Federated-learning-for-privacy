@@ -12,6 +12,11 @@ attacks (update inversion, membership inference) that motivate all of it.
 
 > All data is synthetic. No real student records are used or distributed.
 
+**Read more:** [technical report (PDF)](docs/report/fedpriv-report.pdf) ·
+[threat model](docs/THREAT_MODEL.md) · [model card](docs/MODEL_CARD.md) ·
+[datasheet](docs/DATASHEET.md) · interactive dashboard with a privacy-budget
+explorer in [`docs/index.html`](docs/index.html)
+
 ---
 
 ## Results at a glance
@@ -21,16 +26,20 @@ Values are means with 95% confidence intervals (Student-t over seeds). The
 decision threshold is picked on validation data by summing per-school
 confusion counts, so no school reveals its predictions.
 
+<!-- table:headline -->
+
 | Setting | Test AUROC | F1 | Worst-school F1 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Centralized (pooled data, no privacy) | 0.795 ± 0.021 | 0.579 ± 0.022 | — |
 | FedAvg | 0.794 ± 0.022 | 0.574 ± 0.033 | 0.285 ± 0.064 |
-| DP-FedAvg, ε = 16 | 0.781 ± 0.020 | 0.557 ± 0.013 | |
-| DP-FedAvg, ε = 8 | 0.766 ± 0.023 | 0.538 ± 0.024 | |
-| DP-FedAvg, ε = 4 | 0.737 ± 0.023 | 0.514 ± 0.037 | |
-| DP-FedAvg, ε = 2 | 0.696 ± 0.050 | 0.486 ± 0.045 | |
-| DP-FedAvg, ε = 1 | 0.667 ± 0.083 | 0.448 ± 0.058 | |
-| QSGD 2-bit updates (89% less upload) | 0.794 ± 0.021 | | |
+| DP-FedAvg, ε = 16 | 0.781 ± 0.020 | 0.557 ± 0.013 | 0.304 ± 0.059 |
+| DP-FedAvg, ε = 8 | 0.766 ± 0.023 | 0.538 ± 0.024 | 0.219 ± 0.111 |
+| DP-FedAvg, ε = 4 | 0.737 ± 0.023 | 0.514 ± 0.037 | 0.225 ± 0.075 |
+| DP-FedAvg, ε = 2 | 0.696 ± 0.050 | 0.486 ± 0.045 | 0.253 ± 0.076 |
+| DP-FedAvg, ε = 1 | 0.667 ± 0.083 | 0.448 ± 0.058 | 0.210 ± 0.055 |
+| QSGD 2-bit updates (89% less upload) | 0.794 ± 0.021 | 0.574 ± 0.024 | 0.320 ± 0.054 |
+
+<!-- /table:headline -->
 
 ε is school-level (client-level) DP at δ = 1e-5, accounted exactly (see
 below). Federated training matches the centralized model; the price of
@@ -39,9 +48,11 @@ privacy comes from DP, and with only 20 schools it is steep below ε ≈ 4.
 ![Privacy vs utility](docs/results/figures/privacy_utility.png)
 
 **Update inversion.** For logistic regression, a single-record update gives
-the record back exactly (x̂ = Δw / Δb). With 200 local steps over a batch of
-16 or more students no record is recovered, and client-side noise with
-std 0.1 drives recovery to zero.
+the record back exactly (x̂ = Δw / Δb). That stays true after 100 local steps,
+because every step moves w along x and b by the same scalar. Batches are what
+hide records: with 16 students behind an update, nothing is recovered at 1
+step or 100, and larger batches stay at 2% or below. Client-side noise with std 0.1 drives recovery of
+a single record to zero.
 
 ![Update inversion](docs/results/figures/gradient_leakage.png)
 
@@ -57,12 +68,16 @@ because it keeps a single update.
 **Membership inference.** LiRA (Carlini et al. 2022) with 16 shadow
 federations of the same training procedure, over 800 candidate students:
 
+<!-- table:lira -->
+
 | Global model | Attack AUC | TPR at 1% FPR | Model AUROC | ε |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Logistic regression | 0.472 | 0.003 | 0.818 | — |
-| MLP-64, no regularization | **0.569** | 0.010 | 0.777 | — |
+| MLP-64 | 0.569 | 0.010 | 0.777 | — |
 | MLP-64 + student-level DP-SGD | 0.520 | 0.013 | 0.814 | 8.1 (per student) |
-| MLP-64 + school-level DP-FedAvg | 0.469 | 0.008 | 0.650 | 8.0 (per school) |
+| MLP-64 + school-level DP (ε = 8) | 0.469 | 0.008 | 0.650 | 8.0 (per school) |
+
+<!-- /table:lira -->
 
 The 9-parameter logistic model leaks nothing measurable. The overparameterized
 MLP leaks on average, but no configuration beats chance at low FPR. Student-level
@@ -78,13 +93,17 @@ a clipped random direction. Scoring the canaries against the final model
 gives a rigorous 95% lower bound (Steinke, Nasr & Jagielski 2023) and a
 point estimate (Andrew et al. 2024), both from a single training run:
 
+<!-- table:audit -->
+
 | Accountant ε | One-run estimate | 95% lower bound |
-|---|---|---|
+| --- | --- | --- |
 | 16 | 5.68 | 2.02 |
 | 8 | 4.25 | 1.30 |
 | 4 | 2.65 | 0.85 |
 | 2 | 1.37 | 0.32 |
 | 1 | 0.83 | 0.46 |
+
+<!-- /table:audit -->
 
 The empirical leakage never exceeds the proven bound. The gap at large ε is
 expected: the accountant assumes an attacker who sees every intermediate model,
@@ -102,18 +121,37 @@ they land slightly further out. Test AUROC falls from 0.81 to 0.74–0.75 for
 every algorithm, because no single global model fits schools whose true
 models differ. SCAFFOLD's lead there (0.753 vs 0.742) is inside the CI.
 
+Excess training loss over the pooled optimum (×10⁻³), mean of 5 seeds:
+
+<!-- table:drift -->
+
+| Algorithm | shift 0 | shift 0.5 | shift 1 | shift 1.5 | shift 2 | AUROC at shift 2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| FedAvg | 3.55 | 2.93 | 5.76 | 8.37 | 10.98 | 0.742 ± 0.024 |
+| FedProx (μ = 0.1) | 2.30 | 1.78 | 3.33 | 4.65 | 5.93 | 0.745 ± 0.023 |
+| SCAFFOLD | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.753 ± 0.024 |
+| FedAdam | 4.18 | 5.16 | 8.86 | 12.15 | 13.23 | 0.740 ± 0.025 |
+| FedYogi | 3.13 | 4.31 | 7.87 | 11.27 | 12.53 | 0.740 ± 0.025 |
+| FedAvgM | 3.27 | 2.86 | 5.53 | 8.00 | 10.25 | 0.743 ± 0.024 |
+
+<!-- /table:drift -->
+
 ![Client drift](docs/results/figures/heterogeneity.png)
 
 **Fairness across schools and student subgroups.** Equal-opportunity gap is
 the absolute TPR difference between the two groups of each attribute:
 
+<!-- table:fairness -->
+
 | Setting | AUROC | Worst-school F1 | School F1 std | EO gap: gender / low income / disability |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | FedAvg | 0.794 | 0.285 | 0.145 | 0.048 / 0.110 / 0.096 |
-| q-FFL, q = 1 | 0.793 | 0.284 | 0.144 | 0.045 / 0.111 / 0.083 |
-| q-FFL, q = 5 | 0.786 | 0.283 | 0.145 | 0.030 / 0.105 / 0.107 |
-| Ditto, λ = 0.1 (personal models) | **0.816** | 0.272 | 0.142 | 0.035 / 0.097 / 0.085 |
-| DP-FedAvg, ε = 4 | 0.737 | 0.225 | 0.139 | 0.026 / 0.082 / 0.063 |
+| q-FFL (q = 1) | 0.793 | 0.284 | 0.144 | 0.045 / 0.111 / 0.083 |
+| q-FFL (q = 5) | 0.786 | 0.283 | 0.145 | 0.030 / 0.105 / 0.107 |
+| Ditto (λ = 0.1) | 0.816 | 0.272 | 0.142 | 0.035 / 0.097 / 0.085 |
+| DP-FedAvg (ε = 4) | 0.737 | 0.225 | 0.139 | 0.026 / 0.082 / 0.063 |
+
+<!-- /table:fairness -->
 
 Ditto's per-school models gain 0.022 AUROC. q-FFL does not lift the worst
 school. The lowest-F1 schools are the ones with the lowest at-risk rate
@@ -200,6 +238,8 @@ fedpriv privacy --target-epsilon 4 --q 0.5 --rounds 30
 # Experiments and figures
 fedpriv experiment --only dp_sweep heterogeneity fairness lira --seeds 3
 python -m fedpriv.viz.figures results/experiment_results.json
+make docs        # README tables, figures and dashboard from docs/results
+make report      # technical report PDF (headless Chrome)
 fedpriv centralized
 ```
 
@@ -291,6 +331,8 @@ fedpriv/
 configs/                        # example run configs
 deploy/                         # Docker Compose: one coordinator, eight school containers
 docs/results/                   # committed reference run (JSON + figures)
+docs/report/                    # technical report (HTML source + PDF)
+docs/index.html                 # static dashboard with the privacy-budget explorer
 tests/                          # unit, property-based and end-to-end tests
 ```
 
@@ -298,11 +340,16 @@ tests/                          # unit, property-based and end-to-end tests
 
 ## Roadmap
 
-Phases 1–4 are done: correctness and foundation, tested attacks and
-defenses, modern algorithms and subgroup fairness, and a networked deployment
-with secure aggregation over the wire. The OULAD loader is ready, but its
-results wait on downloading the dataset. Phase 5 (presentation) is in
-progress. See [ROADMAP.md](ROADMAP.md).
+All five phases are done:
+1. correctness and foundation;
+2. tested attacks and defenses;
+3. modern algorithms and subgroup fairness;
+4. a networked deployment with secure aggregation over the wire;
+5. generated result tables, a technical report, and the threat model, model
+   card and datasheet.
+
+Two items remain open: OULAD results, which wait on downloading the dataset,
+and hosting the dashboard on GitHub Pages. See [ROADMAP.md](ROADMAP.md).
 
 ---
 

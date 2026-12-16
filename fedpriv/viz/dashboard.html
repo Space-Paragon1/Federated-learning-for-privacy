@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fedpriv · federated learning for student privacy, measured</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --accent-text: #1757ac;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --accent-text: #84b9f3;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --accent-text: #84b9f3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .viz-root { background: var(--page); color: var(--text-primary); min-height: 100vh;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 32px 20px 48px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; }
+  header p { margin: 0 0 10px; color: var(--text-secondary); max-width: 760px; }
+  header nav a { color: var(--accent-text); margin-right: 18px; font-weight: 600; text-decoration: none; }
+  header nav a:hover { text-decoration: underline; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 22px 0; }
+  .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+  .tile { padding: 14px 16px; }
+  .tile .v { font-size: 28px; font-weight: 650; line-height: 1.15; }
+  .tile .l { color: var(--text-secondary); font-size: 13px; margin-top: 4px; }
+  .card { padding: 18px 20px 14px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; margin: 0 0 2px; }
+  .card .sub { color: var(--text-secondary); font-size: 13.5px; margin: 0 0 12px; max-width: 820px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: end; margin-bottom: 12px; }
+  .controls label { display: flex; flex-direction: column; font-size: 12.5px; color: var(--text-secondary); gap: 4px; }
+  .controls output { color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .controls input[type=range] { width: 190px; accent-color: var(--series-1); }
+  .controls select { font: inherit; font-size: 13.5px; padding: 3px 6px; border-radius: 6px;
+    border: 1px solid var(--axis); background: var(--surface-1); color: var(--text-primary); }
+  .readout { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 4px 0 8px; }
+  .readout div { font-size: 13px; color: var(--text-secondary); }
+  .readout b { display: block; font-size: 26px; color: var(--text-primary); font-weight: 650; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 8px 22px; }
+  .chart { position: relative; }
+  .chart h3 { font-size: 13.5px; margin: 6px 0 2px; font-weight: 600; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { font: 11.5px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--text-secondary); }
+  svg .lbl { fill: var(--text-primary); }
+  .note { font-size: 12.5px; color: var(--text-secondary); margin: 4px 0 0; min-height: 18px; }
+  .legend { display: flex; gap: 16px; font-size: 12.5px; color: var(--text-secondary); margin: 2px 0 4px; flex-wrap: wrap; }
+  .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--c); margin-right: 6px; vertical-align: 0; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.12); border-radius: 8px; padding: 7px 10px; font-size: 12.5px;
+    white-space: nowrap; display: none; z-index: 5; }
+  .tip .row { display: flex; align-items: center; gap: 8px; }
+  .tip .key { width: 14px; height: 2px; background: var(--c); border-radius: 1px; }
+  .tip strong { font-variant-numeric: tabular-nums; }
+  .tip .muted { color: var(--text-secondary); }
+  table.data { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  table.data th, table.data td { padding: 5px 10px; text-align: right; border-bottom: 1px solid var(--grid); }
+  table.data th:first-child, table.data td:first-child { text-align: left; }
+  table.data th { color: var(--text-secondary); font-weight: 600; }
+  table.heat th:not(:first-child) { text-align: center; }
+  table.heat td.cell { text-align: center; border: 2px solid var(--surface-1); border-radius: 4px; min-width: 84px; }
+  details { margin-top: 8px; font-size: 13px; }
+  details summary { cursor: pointer; color: var(--accent-text); }
+  .scroll { overflow-x: auto; }
+  footer { color: var(--text-secondary); font-size: 12.5px; margin-top: 18px; }
+  footer code { font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+  <header>
+    <h1>Federated learning for student data privacy, measured</h1>
+    <p>An early-warning model trained across 20 schools that never share student records.
+       What each privacy mechanism costs, and what it actually protects against.
+       Synthetic data; every number comes from the committed 5-seed reference run.</p>
+    <nav><a href="https://github.com/Space-Paragon1/Federated-learning-for-privacy">Code</a><a href="report/fedpriv-report.pdf">Technical report (PDF)</a><a href="https://github.com/Space-Paragon1/Federated-learning-for-privacy/blob/master/docs/THREAT_MODEL.md">Threat model</a><a href="https://github.com/Space-Paragon1/Federated-learning-for-privacy/blob/master/docs/MODEL_CARD.md">Model card</a></nav>
+  </header>
+
+  <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
+
+  <section class="card" aria-labelledby="explorer-h">
+    <h2 id="explorer-h">Privacy-budget explorer</h2>
+    <p class="sub">School-level DP-FedAvg: every round each school joins with probability q, its update is
+      clipped, and Gaussian noise with standard deviation σ × clip norm is added to the sum. ε is
+      computed in your browser with the same exact Rényi-DP accountant as the Python code.</p>
+    <div class="controls">
+      <label>Noise multiplier σ <output id="o-sigma"></output>
+        <input id="sigma" type="range" min="0" max="1000" step="1" aria-label="Noise multiplier"></label>
+      <label>Schools per round (of 20) <output id="o-k"></output>
+        <input id="k" type="range" min="1" max="20" step="1" value="10" aria-label="Schools per round"></label>
+      <label>Rounds <output id="o-T"></output>
+        <input id="T" type="range" min="1" max="200" step="1" value="30" aria-label="Rounds"></label>
+      <label>δ <select id="delta" aria-label="Delta"><option value="1e-5" selected>1e-5</option><option value="1e-6">1e-6</option><option value="1e-7">1e-7</option></select></label>
+    </div>
+    <div class="readout">
+      <div><b id="r-eps">–</b>privacy budget ε after training</div>
+      <div><b id="r-auroc">–</b>measured test AUROC at this σ</div>
+      <div><b id="r-q">–</b>sampling rate q</div>
+    </div>
+    <div class="grid2">
+      <div class="chart" id="c-rounds"><h3>Privacy spent as training runs</h3></div>
+      <div class="chart" id="c-utility"><h3>Measured utility vs ε (10 of 20 schools, 30 rounds)</h3></div>
+    </div>
+    <p class="note" id="utility-note"></p>
+    <details><summary>Show the measured privacy-utility table</summary><div class="scroll" id="t-sweep"></div></details>
+  </section>
+
+  <section class="card" aria-labelledby="audit-h">
+    <h2 id="audit-h">Does the code leak more than the proof allows?</h2>
+    <p class="sub">Each DP run includes 1,000 canary schools, half of which secretly join. Scoring them against the
+      final model gives a rigorous 95% lower bound on ε and a point estimate, from one training run. A bug in
+      clipping, sampling or noise would push the lower bound past the accountant's ε.</p>
+    <div class="legend" id="audit-legend"></div>
+    <div class="chart" id="c-audit"></div>
+  </section>
+
+  <section class="card" aria-labelledby="byz-h">
+    <h2 id="byz-h">Malicious schools: test AUROC under attack</h2>
+    <p class="sub">Four of 20 schools send poisoned updates for the whole run. Shade shows AUROC lost compared with no
+      attack under the same rule: the stronger the blue, the more damage.</p>
+    <div class="scroll" id="t-byz"></div>
+  </section>
+
+  <footer>Data: <code>docs/results/experiment_results.json</code> (fedpriv <span id="ver"></span>, git <span id="rev"></span>).
+    Regenerate with <code>fedpriv experiment</code> and <code>python -m fedpriv.viz.dashboard</code>.</footer>
+</div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+
+// <accountant> exact RDP of the Poisson-subsampled Gaussian; mirrors fedpriv/privacy/accountant.py
+const ORDERS = [];
+for (let a = 2; a <= 128; a++) ORDERS.push(a);
+ORDERS.push(160, 192, 256, 384, 512);
+
+function logSumExp(xs) {
+  let m = -Infinity;
+  for (const x of xs) if (x > m) m = x;
+  if (m === -Infinity) return m;
+  let s = 0;
+  for (const x of xs) s += Math.exp(x - m);
+  return m + Math.log(s);
+}
+
+function logA(q, sigma, alpha) {
+  if (q === 1) return alpha * (alpha - 1) / (2 * sigma * sigma);
+  const terms = [];
+  let logBinom = 0;
+  for (let k = 0; k <= alpha; k++) {
+    if (k > 0) logBinom += Math.log(alpha - k + 1) - Math.log(k);
+    terms.push(logBinom + k * Math.log(q) + (alpha - k) * Math.log1p(-q)
+               + (k * k - k) / (2 * sigma * sigma));
+  }
+  return logSumExp(terms);
+}
+
+function rdpPerStep(q, sigma) {
+  return ORDERS.map(a => logA(q, sigma, a) / (a - 1));
+}
+
+function epsilonFromRdp(rdp, steps, delta) {
+  let best = Infinity;
+  ORDERS.forEach((a, i) => {
+    const e = steps * rdp[i] + Math.log((a - 1) / a) - (Math.log(delta) + Math.log(a)) / (a - 1);
+    if (e < best) best = e;
+  });
+  return Math.max(0, best);
+}
+
+function computeEpsilon(q, sigma, steps, delta) {
+  if (q === 0 || steps === 0) return 0;
+  if (sigma <= 0) return Infinity;
+  return epsilonFromRdp(rdpPerStep(q, sigma), steps, delta);
+}
+// </accountant>
+
+const NS = "http://www.w3.org/2000/svg";
+const css = name => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(name).trim();
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function html(tag, text, parent, cls) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const fmt = (x, d = 3) => Number.isFinite(x) ? x.toFixed(d) : "∞";
+const fmtEps = x => !Number.isFinite(x) ? "∞" : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
+
+function makeTip(container) {
+  const tip = html("div", null, container, "tip");
+  return {
+    show(rows, x, y) {
+      tip.replaceChildren();
+      for (const r of rows) {
+        const row = html("div", null, tip, "row");
+        if (r.color) { const k = html("span", null, row, "key"); k.style.setProperty("--c", r.color); }
+        html("strong", r.value, row);
+        html("span", r.label, row, "muted");
+      }
+      tip.style.display = "block";
+      const w = container.clientWidth, tw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, x + 14), w - tw) + "px";
+      tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + "px";
+    },
+    hide() { tip.style.display = "none"; },
+  };
+}
+
+function frame(container, W, H, m) {
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" }, container);
+  return { svg, W, H, m, iw: W - m.l - m.r, ih: H - m.t - m.b };
+}
+function linScale(d0, d1, r0, r1) { return v => r0 + (v - d0) / (d1 - d0) * (r1 - r0); }
+function logScale(d0, d1, r0, r1) { const a = Math.log(d0), b = Math.log(d1); return v => r0 + (Math.log(v) - a) / (b - a) * (r1 - r0); }
+
+function axes(f, xticks, yticks, xs, ys, xfmt, yfmt, xlabel) {
+  const g = el("g", {}, f.svg);
+  for (const t of yticks) {
+    const y = ys(t);
+    el("line", { x1: f.m.l, x2: f.W - f.m.r, y1: y, y2: y, stroke: css("--grid"), "stroke-width": 1 }, g);
+    el("text", { x: f.m.l - 6, y: y + 4, "text-anchor": "end" }, g).textContent = yfmt(t);
+  }
+  el("line", { x1: f.m.l, x2: f.W - f.m.r, y1: f.H - f.m.b, y2: f.H - f.m.b, stroke: css("--axis") }, g);
+  for (const t of xticks) {
+    el("text", { x: xs(t), y: f.H - f.m.b + 16, "text-anchor": "middle" }, g).textContent = xfmt(t);
+  }
+  if (xlabel) el("text", { x: f.m.l + f.iw / 2, y: f.H - 4, "text-anchor": "middle" }, g).textContent = xlabel;
+}
+
+// ------------------------------------------------------------------ tiles
+function renderTiles() {
+  const t = DATA.tiles;
+  const tiles = [
+    [`${fmt(t.fedavg_auroc)} vs ${fmt(t.central_auroc)}`, "test AUROC: federated vs pooled data. Federation itself is nearly free."],
+    [`−${fmt(t.fedavg_auroc - t.eps4_auroc)}`, "AUROC given up for school-level DP at ε = 4 (20 schools)."],
+    [`≤ ${fmt(t.lira_max_tpr)}`, "LiRA true-positive rate at 1% false positives, every setting: chance level."],
+    [`${t.scaling_fedavg.toFixed(2)} → ${t.scaling_robust.toFixed(2)}`, "AUROC under model replacement: FedAvg vs the worst robust aggregator."],
+  ];
+  const box = document.getElementById("tiles");
+  for (const [v, l] of tiles) {
+    const d = html("div", null, box, "tile");
+    html("div", v, d, "v");
+    html("div", l, d, "l");
+  }
+}
+
+// ------------------------------------------------------------------ explorer
+const S = DATA.sweep.slice().sort((a, b) => a.sigma - b.sigma);
+const REF = DATA.reference;
+const SIGMA_MIN = 0.3, SIGMA_MAX = 30;
+const sliderToSigma = v => SIGMA_MIN * Math.pow(SIGMA_MAX / SIGMA_MIN, v / 1000);
+const sigmaToSlider = s => Math.round(1000 * Math.log(s / SIGMA_MIN) / Math.log(SIGMA_MAX / SIGMA_MIN));
+
+function aurocAtSigma(sigma) {
+  // linear in log σ between measured points; outside the measured range: no value
+  if (sigma < S[0].sigma || sigma > S[S.length - 1].sigma) return null;
+  for (let i = 0; i < S.length - 1; i++) {
+    const a = S[i], b = S[i + 1];
+    if (sigma >= a.sigma && sigma <= b.sigma) {
+      const w = (Math.log(sigma) - Math.log(a.sigma)) / (Math.log(b.sigma) - Math.log(a.sigma));
+      return a.auroc + w * (b.auroc - a.auroc);
+    }
+  }
+  return S[S.length - 1].auroc;
+}
+
+function renderRounds(q, sigma, T, delta) {
+  const box = document.getElementById("c-rounds");
+  box.querySelectorAll("svg, .tip").forEach(n => n.remove());
+  const f = frame(box, 480, 250, { l: 44, r: 14, t: 10, b: 38 });
+  const rdp = rdpPerStep(q, sigma);
+  const pts = [];
+  for (let t = 1; t <= T; t++) pts.push([t, epsilonFromRdp(rdp, t, delta)]);
+  const ymax = Math.max(1, ...pts.map(p => p[1])) * 1.08;
+  const xs = linScale(1, Math.max(2, T), f.m.l, f.W - f.m.r), ys = linScale(0, ymax, f.H - f.m.b, f.m.t);
+  const step = ymax > 50 ? 20 : ymax > 20 ? 10 : ymax > 8 ? 4 : ymax > 4 ? 2 : 1;
+  const yt = []; for (let v = 0; v <= ymax; v += step) yt.push(v);
+  const xt = [1]; const xstep = T > 100 ? 50 : T > 40 ? 20 : T > 10 ? 10 : 2;
+  for (let v = xstep; v <= T; v += xstep) xt.push(v);
+  axes(f, xt, yt, xs, ys, v => v, v => v, "round");
+  el("path", { d: pts.map((p, i) => `${i ? "L" : "M"}${xs(p[0])},${ys(p[1])}`).join(""),
+    fill: "none", stroke: css("--series-1"), "stroke-width": 2 }, f.svg);
+  const end = pts[pts.length - 1];
+  el("text", { x: xs(end[0]) - 4, y: ys(end[1]) - 8, "text-anchor": "end", class: "lbl" }, f.svg)
+    .textContent = `ε = ${fmtEps(end[1])}`;
+  f.svg.setAttribute("aria-label", `Privacy budget grows to ε = ${fmtEps(end[1])} over ${T} rounds`);
+  const hair = el("line", { y1: f.m.t, y2: f.H - f.m.b, stroke: css("--axis"), visibility: "hidden" }, f.svg);
+  const dot = el("circle", { r: 4.5, fill: css("--series-1"), stroke: css("--surface-1"), "stroke-width": 2, visibility: "hidden" }, f.svg);
+  const tip = makeTip(box);
+  const hit = el("rect", { x: f.m.l, y: f.m.t, width: f.iw, height: f.ih, fill: "transparent" }, f.svg);
+  hit.addEventListener("pointermove", ev => {
+    const r = f.svg.getBoundingClientRect(), sx = f.W / r.width;
+    const xv = (ev.clientX - r.left) * sx;
+    const t = Math.min(T, Math.max(1, Math.round(1 + (xv - f.m.l) / f.iw * (Math.max(2, T) - 1))));
+    const p = pts[t - 1];
+    hair.setAttribute("x1", xs(p[0])); hair.setAttribute("x2", xs(p[0])); hair.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", xs(p[0])); dot.setAttribute("cy", ys(p[1])); dot.setAttribute("visibility", "visible");
+    tip.show([{ value: fmtEps(p[1]), label: `ε after round ${t}`, color: css("--series-1") }],
+             xs(p[0]) / sx, ys(p[1]) / sx + box.querySelector("h3").offsetHeight);
+  });
+  hit.addEventListener("pointerleave", () => { tip.hide(); hair.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+}
+
+function renderUtility(current) {
+  const box = document.getElementById("c-utility");
+  box.querySelectorAll("svg, .tip").forEach(n => n.remove());
+  const f = frame(box, 480, 250, { l: 44, r: 70, t: 10, b: 38 });
+  const pts = S.slice().sort((a, b) => a.eps - b.eps);
+  const x0 = pts[0].eps * 0.8, x1 = pts[pts.length - 1].eps * 1.25;
+  const lo = Math.min(...pts.map(p => p.auroc - p.ci)), hi = Math.max(DATA.tiles.fedavg_auroc, ...pts.map(p => p.auroc + p.ci));
+  const y0 = Math.floor((lo - 0.01) * 20) / 20, y1 = Math.ceil((hi + 0.005) * 20) / 20;
+  const xs = logScale(x0, x1, f.m.l, f.W - f.m.r), ys = linScale(y0, y1, f.H - f.m.b, f.m.t);
+  const yt = []; for (let v = y0; v <= y1 + 1e-9; v += 0.05) yt.push(+v.toFixed(2));
+  axes(f, pts.map(p => p.eps), yt, xs, ys, v => v >= 1 ? Math.round(v) : v.toFixed(1), v => v.toFixed(2), "school-level ε (log scale)");
+  const band = pts.map(p => `${xs(p.eps)},${ys(p.auroc + p.ci)}`).concat(pts.slice().reverse().map(p => `${xs(p.eps)},${ys(p.auroc - p.ci)}`));
+  el("polygon", { points: band.join(" "), fill: css("--series-1"), opacity: 0.16 }, f.svg);
+  const ref = ys(DATA.tiles.fedavg_auroc);
+  el("line", { x1: f.m.l, x2: f.W - f.m.r, y1: ref, y2: ref, stroke: css("--text-secondary"), "stroke-dasharray": "4 4" }, f.svg);
+  el("text", { x: f.W - f.m.r + 4, y: ref + 4 }, f.svg).textContent = "no DP";
+  el("path", { d: pts.map((p, i) => `${i ? "L" : "M"}${xs(p.eps)},${ys(p.auroc)}`).join(""), fill: "none", stroke: css("--series-1"), "stroke-width": 2 }, f.svg);
+  const dots = pts.map(p => el("circle", { cx: xs(p.eps), cy: ys(p.auroc), r: 4, fill: css("--series-1"), stroke: css("--surface-1"), "stroke-width": 2 }, f.svg));
+  if (current) {
+    el("circle", { cx: xs(current.eps), cy: ys(current.auroc), r: 7, fill: "none", stroke: css("--series-2"), "stroke-width": 2.5 }, f.svg);
+    el("text", { x: xs(current.eps), y: ys(current.auroc) + 22, "text-anchor": "middle", class: "lbl" }, f.svg).textContent = "you";
+  }
+  f.svg.setAttribute("aria-label", "Test AUROC rises from " + fmt(pts[0].auroc) + " at ε " + pts[0].eps.toFixed(1) + " to " + fmt(pts[pts.length - 1].auroc) + " at ε " + pts[pts.length - 1].eps.toFixed(0));
+  const tip = makeTip(box);
+  const hair = el("line", { y1: f.m.t, y2: f.H - f.m.b, stroke: css("--axis"), visibility: "hidden" }, f.svg);
+  const hit = el("rect", { x: f.m.l, y: f.m.t, width: f.iw, height: f.ih, fill: "transparent" }, f.svg);
+  hit.addEventListener("pointermove", ev => {
+    const r = f.svg.getBoundingClientRect(), sx = f.W / r.width, xv = (ev.clientX - r.left) * sx;
+    let best = 0;
+    pts.forEach((p, i) => { if (Math.abs(xs(p.eps) - xv) < Math.abs(xs(pts[best].eps) - xv)) best = i; });
+    const p = pts[best];
+    hair.setAttribute("x1", xs(p.eps)); hair.setAttribute("x2", xs(p.eps)); hair.setAttribute("visibility", "visible");
+    dots.forEach((d, i) => d.setAttribute("r", i === best ? 6 : 4));
+    tip.show([
+      { value: `${fmt(p.auroc)} ± ${fmt(p.ci)}`, label: `AUROC at ε = ${fmtEps(p.eps)}`, color: css("--series-1") },
+      { value: fmt(p.f1), label: "F1" },
+      { value: p.sigma.toFixed(2), label: "noise multiplier σ" },
+    ], xs(p.eps) / sx, ys(p.auroc) / sx + box.querySelector("h3").offsetHeight);
+  });
+  hit.addEventListener("pointerleave", () => { tip.hide(); hair.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("r", 4)); });
+}
+
+function updateExplorer() {
+  const sigma = sliderToSigma(+document.getElementById("sigma").value);
+  const k = +document.getElementById("k").value, T = +document.getElementById("T").value;
+  const delta = +document.getElementById("delta").value;
+  const q = k / REF.n_clients;
+  document.getElementById("o-sigma").textContent = sigma.toFixed(2);
+  document.getElementById("o-k").textContent = k;
+  document.getElementById("o-T").textContent = T;
+  const eps = computeEpsilon(q, sigma, T, delta);
+  document.getElementById("r-eps").textContent = fmtEps(eps);
+  document.getElementById("r-q").textContent = q.toFixed(2);
+  const isRef = k === REF.k && T === REF.rounds && Math.abs(delta - REF.delta) < 1e-12;
+  const au = isRef ? aurocAtSigma(sigma) : null;
+  document.getElementById("r-auroc").textContent = au == null ? "–" : fmt(au);
+  const note = document.getElementById("utility-note");
+  if (!isRef) note.textContent = `Utility was measured with ${REF.k} of ${REF.n_clients} schools per round, ${REF.rounds} rounds and δ = ${REF.delta}. Set those to place your σ on the curve.`;
+  else if (au == null) note.textContent = `σ = ${sigma.toFixed(2)} is outside the measured range (σ ${S[0].sigma.toFixed(2)}–${S[S.length - 1].sigma.toFixed(2)}).`;
+  else note.textContent = "Interpolated between measured runs (linear in log σ).";
+  renderRounds(q, sigma, T, delta);
+  renderUtility(au == null ? null : { eps, auroc: au });
+}
+
+function renderSweepTable() {
+  const t = html("table", null, document.getElementById("t-sweep"), "data");
+  const head = html("tr", null, html("thead", null, t));
+  for (const h of ["ε", "σ", "test AUROC", "95% CI", "F1"]) html("th", h, head);
+  const body = html("tbody", null, t);
+  for (const p of S.slice().sort((a, b) => b.eps - a.eps)) {
+    const r = html("tr", null, body);
+    for (const v of [fmtEps(p.eps), p.sigma.toFixed(2), fmt(p.auroc), "± " + fmt(p.ci), fmt(p.f1)]) html("td", v, r);
+  }
+}
+
+// ------------------------------------------------------------------ audit
+function renderAudit() {
+  const box = document.getElementById("c-audit");
+  const series = [
+    ["epsilon_lower_bound", "95% lower bound (audit)", "--series-3"],
+    ["epsilon_estimate", "one-run estimate (audit)", "--series-2"],
+    ["epsilon_theory", "accountant ε (proof)", "--series-1"],
+  ];
+  const lg = document.getElementById("audit-legend");
+  for (const [, name, c] of series) { const s = html("span", name, lg); s.style.setProperty("--c", css(c)); }
+  const rows = DATA.audit;
+  const f = frame(box, 960, 46 + rows.length * 34, { l: 110, r: 20, t: 8, b: 38 });
+  const xs = logScale(0.2, 24, f.m.l, f.W - f.m.r);
+  const ticks = [0.25, 0.5, 1, 2, 4, 8, 16];
+  for (const t of ticks) {
+    el("line", { x1: xs(t), x2: xs(t), y1: f.m.t, y2: f.H - f.m.b, stroke: css("--grid") }, f.svg);
+    el("text", { x: xs(t), y: f.H - f.m.b + 16, "text-anchor": "middle" }, f.svg).textContent = t;
+  }
+  el("text", { x: f.m.l + f.iw / 2, y: f.H - 4, "text-anchor": "middle" }, f.svg).textContent = "ε (log scale)";
+  const tip = makeTip(box);
+  rows.forEach((r, i) => {
+    const y = f.m.t + 17 + i * 34;
+    el("text", { x: f.m.l - 10, y: y + 4, "text-anchor": "end", class: "lbl" }, f.svg).textContent = `budget ε = ${Math.round(r.epsilon_theory)}`;
+    el("line", { x1: xs(r.epsilon_lower_bound), x2: xs(r.epsilon_theory), y1: y, y2: y, stroke: css("--axis"), "stroke-width": 2 }, f.svg);
+    for (const [key, name, c] of series) {
+      const g = el("g", { tabindex: 0 }, f.svg);
+      const dot = el("circle", { cx: xs(r[key]), cy: y, r: 5.5, fill: css(c), stroke: css("--surface-1"), "stroke-width": 2 }, g);
+      el("circle", { cx: xs(r[key]), cy: y, r: 12, fill: "transparent" }, g);
+      const show = () => { dot.setAttribute("r", 7.5); const sx = f.W / f.svg.getBoundingClientRect().width;
+        tip.show([{ value: r[key].toFixed(2), label: name, color: css(c) }, { value: Math.round(r.epsilon_theory), label: "budget" }], xs(r[key]) / sx, y / sx); };
+      const hide = () => { dot.setAttribute("r", 5.5); tip.hide(); };
+      g.addEventListener("pointerenter", show); g.addEventListener("focus", show);
+      g.addEventListener("pointerleave", hide); g.addEventListener("blur", hide);
+    }
+  });
+  f.svg.setAttribute("aria-label", "For every budget the audit's lower bound and estimate sit below the accountant's epsilon");
+  const d = html("details", null, box.parentElement);
+  html("summary", "Show the audit table", d);
+  const t = html("table", null, html("div", null, d, "scroll"), "data");
+  const head = html("tr", null, html("thead", null, t));
+  for (const h of ["accountant ε", "one-run estimate", "95% lower bound"]) html("th", h, head);
+  const body = html("tbody", null, t);
+  for (const r of rows) { const tr = html("tr", null, body); for (const v of [Math.round(r.epsilon_theory), r.epsilon_estimate.toFixed(2), r.epsilon_lower_bound.toFixed(2)]) html("td", v, tr); }
+}
+
+// ------------------------------------------------------------------ byzantine
+function renderByzantine() {
+  const B = DATA.byzantine, names = DATA.names;
+  const t = html("table", null, document.getElementById("t-byz"), "data heat");
+  const head = html("tr", null, html("thead", null, t));
+  html("th", "attack ↓ / rule →", head);
+  for (const a of B.aggregators) html("th", names[a] || a, head);
+  const body = html("tbody", null, t);
+  const maxDrop = Math.max(0.05, ...B.attacks.flatMap(at => B.aggregators.map(ag => B.auroc.none[ag] - B.auroc[at][ag])));
+  for (const at of B.attacks) {
+    const tr = html("tr", null, body);
+    html("td", names[at] || at, tr);
+    for (const ag of B.aggregators) {
+      const v = B.auroc[at][ag], drop = Math.max(0, B.auroc.none[ag] - v), w = Math.min(1, drop / maxDrop);
+      const td = html("td", v.toFixed(3), tr, "cell");
+      td.style.background = `color-mix(in srgb, var(--series-1) ${Math.round(6 + 94 * w)}%, var(--surface-1))`;
+      if (w > 0.55) td.style.color = "#ffffff";
+      td.title = `${names[at] || at} vs ${names[ag] || ag}: AUROC ${v.toFixed(3)}, ${drop.toFixed(3)} below no attack`;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ boot
+document.getElementById("ver").textContent = DATA.meta.fedpriv_version;
+document.getElementById("rev").textContent = DATA.meta.git_revision;
+renderTiles();
+const sig = document.getElementById("sigma");
+sig.value = sigmaToSlider(S.find(p => Math.abs(p.eps - 4) < 0.5)?.sigma ?? 3.4);
+for (const id of ["sigma", "k", "T", "delta"]) document.getElementById(id).addEventListener("input", updateExplorer);
+updateExplorer();
+renderSweepTable();
+renderAudit();
+renderByzantine();
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  updateExplorer();
+  document.getElementById("c-audit").replaceChildren();
+  document.getElementById("audit-legend").replaceChildren();
+  document.querySelectorAll("#c-audit ~ details").forEach(n => n.remove());
+  renderAudit();
+});
+</script>
+</body>
+</html>
