@@ -94,8 +94,43 @@ def fairness(res: dict) -> str:
                    "EO gap: gender / low income / disability"], rows)
 
 
+MECHANISM_NAMES = {"poisson": "DP-FedAvg, random sampling", "cyclic": "DP-FedAvg, fixed rota",
+                   "tree": "DP-FTRL, fixed rota"}
+
+
+def dp_ftrl(res: dict) -> str:
+    """Test AUROC per server step × mechanism × ε; the best mechanism per cell is bold."""
+    ftrl = res["dp_ftrl"]
+    shown = [e for e in (8.0, 4.0, 2.0, 1.0) if e in ftrl["epsilons"]]
+    cols = [ftrl["epsilons"].index(e) for e in shown]
+    rows = []
+    for server, out in ftrl["servers"].items():
+        best = {i: max(out[m]["auroc"][i] for m in MECHANISM_NAMES) for i in cols}
+        for k, mech in enumerate(MECHANISM_NAMES):
+            cells = []
+            for i in cols:
+                cell = _pm(out[mech]["auroc"][i], out[mech]["auroc_ci"][i])
+                cells.append(f"**{cell}**" if out[mech]["auroc"][i] == best[i] else cell)
+            label = f"{server}<br><sub>no DP: {out['no_dp']['auroc']:.3f}</sub>" if k == 0 else ""
+            rows.append([label, MECHANISM_NAMES[mech], *cells])
+    return _table(["Server step", "Mechanism", *[f"ε = {_eps(e)}" for e in shown]], rows)
+
+
+def dp_ftrl_noise(res: dict) -> str:
+    """Why the ranking flips: exact noise per mechanism, and measured model error."""
+    ex = res["dp_ftrl"]["explain"]
+    servers = list(res["dp_ftrl"]["servers"])
+    short = ["FedAdam" if "FedAdam" in s else s[s.find("(") + 1:s.rfind(")")] for s in servers]
+    rows = [[MECHANISM_NAMES[r["mechanism"]], f"{r['noise_multiplier']:.2f}",
+             f"{r['running_std_mean']:.2f}", f"{r['step_std_mean']:.2f}",
+             " / ".join(f"{r['model_error'][s]:.2f}" for s in servers)] for r in ex["rows"]]
+    return _table(["Mechanism", "σ", "Noise on the running sum", "Noise per step",
+                   "Distance from the noise-free model: " + " / ".join(short)], rows)
+
+
 TABLES: dict[str, Callable[[dict], str]] = {
     "headline": headline, "lira": lira, "audit": audit, "drift": drift, "fairness": fairness,
+    "dp_ftrl": dp_ftrl, "dp_ftrl_noise": dp_ftrl_noise,
 }
 
 

@@ -37,9 +37,31 @@ converts it with the tight conversion of Balle et al. (2020). It is
 cross-checked against Google's `dp-accounting` (`tests/test_accountant.py`).
 
 *Assumptions.* Schools are sampled by Poisson sampling with rate q (enforced
-whenever DP is on). The coordinator clips each update and adds the noise
-honestly. The noise is added to the sum and divided by the expected count qN,
-never the realized count, which would leak participation.
+whenever this mechanism is on), and nobody who sees the models learns who was
+sampled: the ε relies on amplification by sampling. The coordinator clips each
+update and adds the noise honestly. The noise is added to the sum and divided
+by the expected count qN, never the realized count, which would leak
+participation.
+
+### School-level DP without sampling (rota, DP-FTRL)
+
+*Guarantee.* (ε, δ)-DP with respect to replacing one school's updates with
+zeros (zero-out adjacency, as in Kairouz et al. 2021), for any adversary who
+sees every intermediate global model **and knows the schedule**. Schools join
+on a fixed, public rota, so no amplification is claimed. `cyclic` adds fresh
+noise every round. `tree` (DP-FTRL) releases noisy running sums through tree
+aggregation. Either way, everything released is one Gaussian mechanism whose
+sensitivity is computed exactly from the schedule
+(`fedpriv/privacy/tree.py`). A test checks that number against the actual
+change in every block the tree releases when one school is zeroed out.
+
+*Assumptions.* The rota is fixed before training and does not depend on the
+data; the tree's restart period is chosen from the schedule alone. The
+coordinator adds the noise honestly, as above.
+
+*Limits.* Without amplification the same ε needs more noise: σ = 4.49 for
+the rota at ε = 4, against 3.38 with Poisson sampling. Whether DP-FTRL wins
+that back depends on the server optimizer (see the README).
 
 *Limits.* This protects schools, not individual students against a
 coordinator that sees individual updates. Use secure aggregation or DP-SGD

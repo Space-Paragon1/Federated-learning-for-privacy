@@ -29,6 +29,9 @@
   thead th:first-child, tbody td:first-child { text-align: left; }
   tbody td { padding: 1.5pt 7pt; text-align: right; }
   tbody tr:last-child td { border-bottom: 1.2pt solid var(--ink); }
+  th.l, td.l { text-align: left; }
+  tr.grp td { padding-top: 4pt; }
+  .sub { color: var(--ink-2); font-size: 8.4pt; }
   .tcap { font-size: 9pt; color: var(--ink-2); text-align: center; margin-bottom: 8pt; }
   code { font-family: Menlo, Consolas, monospace; font-size: 8.8pt; }
   ul, ol { margin: 2pt 0 6pt; padding-left: 18pt; }
@@ -52,6 +55,10 @@ protects against. Across 20 heterogeneous schools, FedAvg matches a
 centralized model (AUROC 0.794 vs 0.795). School-level DP-FedAvg with exact
 RDP accounting costs 0.06 AUROC at &epsilon; = 4 and 0.13 at &epsilon; = 1. A
 one-run canary audit never finds more leakage than the accountant proves.
+Without random sampling, DP-FTRL on a fixed public rota matches amplified
+DP-FedAvg for &epsilon; &ge; 2 when the server uses FedAdam, but loses with a
+plain server step of 1; a smaller server step alone cuts the cost of DP at
+&epsilon; = 4 from 0.06 AUROC to 0.004.
 LiRA membership inference stays at chance at low false-positive rates.
 Model replacement by 4 malicious schools drops FedAvg to 0.30 AUROC, while
 every robust aggregator holds at 0.78&ndash;0.79. SCAFFOLD removes client
@@ -98,7 +105,9 @@ of the Poisson-subsampled Gaussian and the tight RDP-to-(&epsilon;,&delta;)
 conversion, cross-checked against Google&rsquo;s <code>dp-accounting</code>.
 The project&rsquo;s first accountant used &alpha;<i>q</i><sup>2</sup>/(2&sigma;<sup>2</sup>),
 which is not a valid bound at <i>q</i> = 0.5. It under-reported &epsilon; by up
-to 2.2&times; (41.5 reported, 90.1 true, at &sigma; = 0.5 over 30 rounds).</p>
+to 2.2&times; (41.5 reported, 90.1 true, at &sigma; = 0.5 over 30 rounds).
+For deployments that cannot sample schools at random, the system also runs
+DP-FTRL on a fixed public rota (Section&nbsp;3).</p>
 
 <p><b>Secure aggregation</b> (Bonawitz et al. 2017) hides individual updates
 from an honest-but-curious coordinator:</p>
@@ -142,6 +151,55 @@ quantization costs nothing measurable and saves 89% of upload bytes.</p>
 <figure class="half"><img src="../results/figures/privacy_utility.png" alt="AUROC versus epsilon">
 <figcaption><b>Figure 1.</b> Test AUROC versus school-level &epsilon;; band is the 95% CI over seeds.</figcaption></figure>
 
+<h3>Without random sampling: DP-FTRL</h3>
+<p>The &epsilon; above relies on amplification by sampling: nobody who sees the
+models may learn which schools the coin flip picked. Real schools join when
+they can, often on a known schedule. DP-FTRL (Kairouz et al. 2021) needs no
+sampling. Schools take turns on a fixed public rota (10 of 20 per round), and
+the server releases noisy running sums of the clipped updates by tree
+aggregation, with restarts and the Honaker estimator. The noise in the sum
+after <i>t</i> rounds then grows like log&nbsp;<i>t</i> rather than
+&radic;<i>t</i>. We account it as one Gaussian mechanism under zero-out
+adjacency, with the sensitivity computed exactly from the schedule and tested
+against the sums the tree releases. The baseline is the same rota with fresh
+noise each round (&ldquo;fixed rota&rdquo;).</p>
+
+<table>
+  <thead><tr><th>Server step</th><th class="l">Mechanism</th><th>&epsilon; = 4</th><th>&epsilon; = 2</th><th>&epsilon; = 1</th></tr></thead>
+  <tbody>
+    <tr><td>Step 1 <span class="sub">(no DP 0.794)</span></td><td class="l">DP-FedAvg, random sampling</td><td><b>0.737 &plusmn; 0.023</b></td><td><b>0.696 &plusmn; 0.050</b></td><td><b>0.667 &plusmn; 0.083</b></td></tr>
+    <tr><td></td><td class="l">DP-FedAvg, fixed rota</td><td>0.737 &plusmn; 0.041</td><td>0.668 &plusmn; 0.120</td><td>0.611 &plusmn; 0.205</td></tr>
+    <tr><td></td><td class="l">DP-FTRL, fixed rota</td><td>0.679 &plusmn; 0.076</td><td>0.622 &plusmn; 0.137</td><td>0.590 &plusmn; 0.164</td></tr>
+    <tr class="grp"><td>Step 0.1 <span class="sub">(no DP 0.794)</span></td><td class="l">DP-FedAvg, random sampling</td><td><b>0.790 &plusmn; 0.023</b></td><td><b>0.780 &plusmn; 0.030</b></td><td><b>0.750 &plusmn; 0.052</b></td></tr>
+    <tr><td></td><td class="l">DP-FedAvg, fixed rota</td><td>0.786 &plusmn; 0.027</td><td>0.764 &plusmn; 0.044</td><td>0.670 &plusmn; 0.186</td></tr>
+    <tr><td></td><td class="l">DP-FTRL, fixed rota</td><td>0.787 &plusmn; 0.021</td><td>0.767 &plusmn; 0.025</td><td>0.687 &plusmn; 0.097</td></tr>
+    <tr class="grp"><td>FedAdam, 0.1 <span class="sub">(no DP 0.793)</span></td><td class="l">DP-FedAvg, random sampling</td><td>0.784 &plusmn; 0.022</td><td>0.775 &plusmn; 0.027</td><td><b>0.751 &plusmn; 0.038</b></td></tr>
+    <tr><td></td><td class="l">DP-FedAvg, fixed rota</td><td>0.769 &plusmn; 0.031</td><td>0.753 &plusmn; 0.053</td><td>0.662 &plusmn; 0.172</td></tr>
+    <tr><td></td><td class="l">DP-FTRL, fixed rota</td><td><b>0.790 &plusmn; 0.021</b></td><td><b>0.782 &plusmn; 0.027</b></td><td>0.714 &plusmn; 0.115</td></tr>
+  </tbody>
+</table>
+<div class="tcap">Table 2. Test AUROC by server step and mechanism, 5 seeds; best per server step and &epsilon; in bold.</div>
+
+<figure><img src="../results/figures/dp_ftrl.png" alt="AUROC versus epsilon for three DP mechanisms under three server steps">
+<figcaption><b>Figure 2.</b> Test AUROC versus &epsilon; for the three mechanisms under three server steps; bands are 95% CIs over seeds.</figcaption></figure>
+
+<p>The server&rsquo;s step size decides the ranking. Without amplification, &epsilon; = 4
+needs &sigma; = 4.49 on the rota and 8.82 for the tree, against 3.38 with
+sampling, because each school&rsquo;s update enters several released sums.
+The tree earns that back on the running sum (per-coordinate noise 1.44 against
+1.68 for the rota), but each round&rsquo;s step, the difference of two noisy
+sums, is twice as noisy (0.92 against 0.45). With a step of 1, the 200 local
+steps per round pull the model most of the way back to the schools&rsquo; own
+optima, so only the latest step&rsquo;s noise survives and DP-FTRL is worst
+(0.679 at &epsilon; = 4). A step of 0.1 or FedAdam&rsquo;s momentum averages
+steps across rounds, and there the lower noise on the sum pays off: with
+FedAdam, DP-FTRL is the best of the three from &epsilon; = 16 to 2 (0.790 at
+&epsilon; = 4), level with random sampling within the CIs. Below &epsilon; = 2,
+amplification still wins. The step size also matters more than the mechanism:
+at 0.1 instead of 1, plain DP-FedAvg reaches 0.790 at &epsilon; = 4, so
+Table&nbsp;1, which keeps the step of 1 throughout, overstates the cost of DP.</p>
+
+
 <h2>4&nbsp;&nbsp;Does it actually protect anything?</h2>
 <h3>Update inversion</h3>
 <p>For logistic regression a single-record update returns the record exactly
@@ -152,7 +210,7 @@ Batching is: with 16 students behind an update, no record is recovered at
 1 local step or at 100, and larger batches stay at 2% or below. Client-side noise of standard deviation 0.1
 removes even the single-record case.</p>
 <figure><img src="../results/figures/gradient_leakage.png" alt="Update inversion">
-<figcaption><b>Figure 2.</b> Share of 100 trials in which the analytic inversion matches a real record (cosine &ge; 0.95), by batch size, client-side noise and local steps.</figcaption></figure>
+<figcaption><b>Figure 3.</b> Share of 100 trials in which the analytic inversion matches a real record (cosine &ge; 0.95), by batch size, client-side noise and local steps.</figcaption></figure>
 
 <h3>Membership inference</h3>
 <p>We run LiRA (Carlini et al. 2022) with 16 shadow federations over 800
@@ -167,7 +225,7 @@ individual.</p>
     <tr><td>MLP-64 + school-level DP-FedAvg</td><td>0.469</td><td>0.008</td><td>0.650</td><td>8.0 / school</td></tr>
   </tbody>
 </table>
-<div class="tcap">Table 2. LiRA against the final federated model.</div>
+<div class="tcap">Table 3. LiRA against the final federated model.</div>
 <p>The 9-parameter model leaks nothing measurable. The overparameterized MLP
 leaks on average (AUC 0.57), but no setting beats chance at 1% FPR.
 DP-SGD removes most of the signal. Acting as a regularizer, it also restores
@@ -190,7 +248,7 @@ run.</p>
     <tr><td>1</td><td>0.83</td><td>0.46</td></tr>
   </tbody>
 </table>
-<div class="tcap">Table 3. Empirical privacy of DP-FedAvg, 1,000 canaries per run.</div>
+<div class="tcap">Table 4. Empirical privacy of DP-FedAvg, 1,000 canaries per run.</div>
 <p>The empirical leakage never exceeds the proven bound. A bug in clipping,
 sampling or noise scaling would show up here as a lower bound above the
 accountant&rsquo;s &epsilon;. The gap at large &epsilon; is expected: the
@@ -204,7 +262,7 @@ drop it to 0.735. Every robust rule holds at 0.78&ndash;0.79 under all seven
 attacks, including ALIE and IPM, which are designed to slip past them. Krum
 costs about 0.01 AUROC when nobody attacks, because it keeps one update.</p>
 <figure class="half"><img src="../results/figures/byzantine_robustness.png" alt="Byzantine matrix">
-<figcaption><b>Figure 3.</b> Test AUROC for each attack &times; aggregator, 20% malicious schools.</figcaption></figure>
+<figcaption><b>Figure 4.</b> Test AUROC for each attack &times; aggregator, 20% malicious schools.</figcaption></figure>
 
 <h2>5&nbsp;&nbsp;Heterogeneity and fairness</h2>
 <p><b>Client drift.</b> As the schools&rsquo; true coefficients diverge
@@ -218,7 +276,7 @@ FedYogi do not help, since they address conditioning, not drift. Test AUROC
 falls from 0.81 to about 0.74 for every algorithm, because no single global
 model fits schools whose true models differ.</p>
 <figure class="half"><img src="../results/figures/heterogeneity.png" alt="Client drift">
-<figcaption><b>Figure 4.</b> Excess training loss versus concept shift, 95% CI over seeds.</figcaption></figure>
+<figcaption><b>Figure 5.</b> Excess training loss versus concept shift, 95% CI over seeds.</figcaption></figure>
 
 <p><b>Fairness.</b> The lowest-F1 schools are those with the lowest at-risk
 rate (10&ndash;15%), where a shared threshold costs precision. q-FFL
@@ -252,7 +310,7 @@ rounds, 11 of 22 clients per round.</p>
     <tr><td>Ditto (&lambda; = 0.1), personal models</td><td>0.770</td><td>0.674</td><td>0.390</td><td>&mdash;</td></tr>
   </tbody>
 </table>
-<div class="tcap">Table 4. OULAD test metrics, client-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds.</div>
+<div class="tcap">Table 5. OULAD test metrics, client-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds.</div>
 <p>Federation is still nearly free (0.715 against 0.718), but the real task
 is harder, and DP costs more: 0.064 AUROC at &epsilon; = 4, and close to
 chance at &epsilon; &le; 2 with seed-to-seed swings of &plusmn;0.11&ndash;0.15.
@@ -313,7 +371,9 @@ presentations standing in for schools. Secure aggregation is the honest-but-curi
 public keys are relayed without signatures, so an actively malicious
 coordinator could substitute them. The Byzantine evaluation uses a convex
 model and a fixed set of attacks. Twenty schools is small for DP, and
-utility at a given &epsilon; improves with more schools per round.</p>
+utility at a given &epsilon; improves with more schools per round. The
+headline DP numbers use a server step of 1, which Section&nbsp;3 shows is far
+from the best choice under DP; we kept it so all tables stay comparable.</p>
 
 <h2>References</h2>
 <ol class="refs">
@@ -324,6 +384,7 @@ utility at a given &epsilon; improves with more schools per round.</p>
   <li>Blanchard et al. Machine Learning with Adversaries: Byzantine Tolerant Gradient Descent. NeurIPS 2017.</li>
   <li>Bonawitz et al. Practical Secure Aggregation for Privacy-Preserving Machine Learning. CCS 2017.</li>
   <li>Carlini et al. Membership Inference Attacks From First Principles. IEEE S&amp;P 2022.</li>
+  <li>Kairouz et al. Practical and Private (Deep) Learning without Sampling or Shuffling. ICML 2021.</li>
   <li>Karimireddy et al. SCAFFOLD: Stochastic Controlled Averaging for Federated Learning. ICML 2020.</li>
   <li>Kuzilek, Hlosta &amp; Zdrahal. Open University Learning Analytics Dataset. Scientific Data 2017.</li>
   <li>Li et al. Federated Optimization in Heterogeneous Networks (FedProx). MLSys 2020.</li>
@@ -338,7 +399,7 @@ utility at a given &epsilon; improves with more schools per round.</p>
 </ol>
 <p class="note">Every number in this report comes from
 <code>docs/results/experiment_results.json</code>, produced by
-<code>fedpriv experiment</code> (5 seeds, about 10 minutes on a laptop CPU).</p>
+<code>fedpriv experiment</code> (5 seeds, about 16 minutes on a laptop CPU).</p>
 
 </body>
 </html>

@@ -181,6 +181,86 @@ test students), so the honest statement is "no detectable effect", not
 
 ![Subgroup gaps under DP](docs/results/figures/fairness_under_dp.png)
 
+### Privacy without random sampling: DP-FTRL
+
+DP-FedAvg's ε relies on amplification by sampling. Each round the server
+picks schools by a private coin flip, and nobody watching the model can
+learn who was picked. Real deployments rarely work like that: schools join
+when they are available, and the schedule is often known. DP-FTRL (Kairouz
+et al. 2021) needs no sampling. Here the schools take turns on a fixed,
+public rota: 10 of the 20 each round, so every school joins every second
+round. The server adds noise to running sums of the clipped updates through
+tree aggregation, so the noise in the sum after t rounds grows like log t
+instead of √t. It uses the paper's restarts and the Honaker estimator, and
+picks the restart period from the schedule alone. The fair baseline is the
+same rota with fresh noise every round and no amplification ("DP-FedAvg,
+fixed rota"). For both, the sensitivity is computed exactly from the
+schedule. A test checks that number against the change in every sum the
+tree releases when one school's updates are zeroed out.
+
+Test AUROC, 5 seeds, best mechanism per column in bold:
+
+<!-- table:dp_ftrl -->
+
+| Server step | Mechanism | ε = 8 | ε = 4 | ε = 2 | ε = 1 |
+| --- | --- | --- | --- | --- | --- |
+| FedAvg step (lr 1)<br><sub>no DP: 0.794</sub> | DP-FedAvg, random sampling | 0.766 ± 0.023 | **0.737 ± 0.023** | **0.696 ± 0.050** | **0.667 ± 0.083** |
+|  | DP-FedAvg, fixed rota | **0.773 ± 0.017** | 0.737 ± 0.041 | 0.668 ± 0.120 | 0.611 ± 0.205 |
+|  | DP-FTRL, fixed rota | 0.730 ± 0.037 | 0.679 ± 0.076 | 0.622 ± 0.137 | 0.590 ± 0.164 |
+| Smaller step (lr 0.1)<br><sub>no DP: 0.794</sub> | DP-FedAvg, random sampling | **0.793 ± 0.021** | **0.790 ± 0.023** | **0.780 ± 0.030** | **0.750 ± 0.052** |
+|  | DP-FedAvg, fixed rota | 0.792 ± 0.023 | 0.786 ± 0.027 | 0.764 ± 0.044 | 0.670 ± 0.186 |
+|  | DP-FTRL, fixed rota | 0.793 ± 0.021 | 0.787 ± 0.021 | 0.767 ± 0.025 | 0.687 ± 0.097 |
+| FedAdam (lr 0.1)<br><sub>no DP: 0.793</sub> | DP-FedAvg, random sampling | 0.788 ± 0.021 | 0.784 ± 0.022 | 0.775 ± 0.027 | **0.751 ± 0.038** |
+|  | DP-FedAvg, fixed rota | 0.782 ± 0.025 | 0.769 ± 0.031 | 0.753 ± 0.053 | 0.662 ± 0.172 |
+|  | DP-FTRL, fixed rota | **0.792 ± 0.021** | **0.790 ± 0.021** | **0.782 ± 0.027** | 0.714 ± 0.115 |
+
+<!-- /table:dp_ftrl -->
+
+- **With the server step used everywhere else (1), DP-FTRL loses.** At
+  ε = 4 it reaches 0.679, against 0.737 for both DP-FedAvg variants.
+- **With FedAdam it is the best of the three from ε = 16 down to ε = 2:**
+  0.790 at ε = 4 and 0.782 at ε = 2. That is clearly ahead of the rota with
+  fresh noise, and level with random sampling within the CIs. At ε = 1 and
+  below, random sampling still wins: amplification is worth most when the
+  noise is large.
+- **The server step matters more than the mechanism.** A step of 0.1
+  instead of 1 lifts plain DP-FedAvg at ε = 4 from 0.737 to 0.790, within
+  0.004 of training without DP. The other tables keep the step of 1 so they
+  stay comparable with each other; DP is cheaper than they suggest.
+
+Why the server step decides it, at ε = 4. Noise is the standard deviation
+per model coordinate, averaged over the 30 rounds. The last column is how
+far each final model lands from the same run with the noise switched off:
+
+<!-- table:dp_ftrl_noise -->
+
+| Mechanism | σ | Noise on the running sum | Noise per step | Distance from the noise-free model: lr 1 / lr 0.1 / FedAdam |
+| --- | --- | --- | --- | --- |
+| DP-FedAvg, random sampling | 3.38 | 1.26 | 0.34 | 1.03 / 0.22 / 0.69 |
+| DP-FedAvg, fixed rota | 4.49 | 1.68 | 0.45 | 1.72 / 0.38 / 0.92 |
+| DP-FTRL, fixed rota | 8.82 | 1.44 | 0.92 | 2.07 / 0.31 / 0.64 |
+
+<!-- /table:dp_ftrl_noise -->
+
+Without amplification the same ε needs more noise: σ = 4.49 for the rota
+against 3.38 with sampling. The tree needs 8.82, because each school's
+update goes into several of the sums it releases. Tree aggregation earns
+that back on the running sum (1.44 against 1.68), but each round's step is
+the difference of two noisy sums, and that is twice as noisy (0.92 against
+0.45). With a step of 1, each round's 200 local steps pull the model most
+of the way back to the schools' own optima. Older noise is largely washed
+out, only the latest step's noise survives, and DP-FTRL lands furthest
+from the noise-free model. A smaller step, or FedAdam's momentum, averages
+the steps over several rounds. That is where the lower noise on the running
+sum pays off, and with FedAdam DP-FTRL lands closest of all.
+
+![DP-FTRL against DP-FedAvg](docs/results/figures/dp_ftrl.png)
+
+To train with it: `fedpriv train --config configs/dp_ftrl.yaml`, or add
+`--dp-mechanism tree` (or `cyclic`) to any DP run. It works behind secure
+aggregation and in the networked deployment, where it gives the same model
+as the simulator.
+
 ### On real data: OULAD
 
 The Open University Learning Analytics Dataset (Kuzilek et al. 2017,
@@ -257,9 +337,9 @@ fedpriv experiment --data data/oulad/students.csv --out-dir results/oulad \
 
 | Area | Components |
 |---|---|
-| **Federated learning** | FedAvg, FedProx, SCAFFOLD (Karimireddy et al. 2020), server optimizers FedAvgM / FedAdam / FedYogi / FedAdagrad (Reddi et al. 2021), Ditto personalization (Li et al. 2021), q-FFL fair aggregation (Li et al. 2020); fixed or Poisson client sampling, dropout; logistic regression and an MLP behind one flat-parameter model interface |
-| **Differential privacy** | School-level DP-FedAvg (McMahan et al. 2018): Poisson sampling, per-school clipping, Gaussian noise on the sum. Student-level DP-SGD inside each school (Abadi et al. 2016), which also holds against the server. Noise calibration to a target ε |
-| **Privacy accounting** | Exact RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tight RDP→(ε, δ) conversion. Cross-checked against Google's `dp-accounting` in the tests |
+| **Federated learning** | FedAvg, FedProx, SCAFFOLD (Karimireddy et al. 2020), server optimizers FedAvgM / FedAdam / FedYogi / FedAdagrad (Reddi et al. 2021), Ditto personalization (Li et al. 2021), q-FFL fair aggregation (Li et al. 2020); fixed, Poisson or rota client sampling, dropout; logistic regression and an MLP behind one flat-parameter model interface |
+| **Differential privacy** | School-level DP-FedAvg (McMahan et al. 2018): Poisson sampling, per-school clipping, Gaussian noise on the sum. DP-FTRL (Kairouz et al. 2021) for schools on a fixed public rota: tree aggregation with restarts and the Honaker estimator, no sampling needed, plus a no-amplification rota baseline. Student-level DP-SGD inside each school (Abadi et al. 2016), which also holds against the server. Noise calibration to a target ε |
+| **Privacy accounting** | Exact RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tight RDP→(ε, δ) conversion. For the rota, the exact sensitivity of every released sum under the public schedule. Cross-checked against Google's `dp-accounting` in the tests |
 | **Secure aggregation** | Bonawitz et al. (2017): X25519 key agreement, HKDF + ChaCha20 pairwise and self masks over ℤ/2⁶⁴ fixed point, Shamir t-of-n sharing for dropout recovery. Wired into training; bit-exact with plain FedAvg |
 | **Robustness** | Coordinate median, trimmed mean, Krum, Multi-Krum, norm bounding. Byzantine attacks: sign flip, Gaussian, model replacement, label flipping, ALIE (Baruch et al. 2019), IPM (Xie et al. 2020) |
 | **Attacks and auditing** | LiRA (Carlini et al. 2022) and loss-threshold membership inference reporting TPR at low FPR; analytic update inversion against real multi-step updates; one-run canary audit of DP-FedAvg with a rigorous ε lower bound (Steinke et al. 2023) and estimate (Andrew et al. 2024) |
@@ -267,7 +347,7 @@ fedpriv experiment --data data/oulad/students.csv --out-dir results/oulad \
 | **Communication** | QSGD stochastic quantization with exact wire-size accounting |
 | **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; an OULAD loader (32,593 real students, course presentations as clients) with a leakage-safe early-warning cutoff, evaluated end to end; federated standardization from per-school sufficient statistics |
 | **Deployment** | HTTP coordinator and school client processes: registration, long-polled round tasks, round deadlines with straggler dropout, idempotent retries, secure aggregation over the wire with encrypted share relay and dropout recovery, JSON-lines round logs, evaluation from confusion counts and score histograms only. Same parameters as the simulator to 1e-9. Docker Compose with one container per school |
-| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 160+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
+| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 200+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
 
 ---
 
@@ -282,8 +362,9 @@ pip install -e ".[dev]"
 
 ```bash
 fedpriv train --config configs/dp_fedavg.yaml        # DP-FedAvg at ε = 4
-fedpriv experiment --quick                           # every experiment, 2 seeds, ~30 s
-fedpriv experiment                                   # reference run: 5 seeds, ~10 min
+fedpriv train --config configs/dp_ftrl.yaml          # DP-FTRL on a fixed rota at ε = 4
+fedpriv experiment --quick                           # every experiment, 2 seeds, ~1 min
+fedpriv experiment                                   # reference run: 5 seeds, ~16 min
 pytest                                               # test suite
 ```
 
@@ -298,6 +379,7 @@ with other heterogeneity settings, run `fedpriv data --help`.
 # Training: any config key can be overridden with --set
 fedpriv train --rounds 50 --client-frac 0.3 --model mlp
 fedpriv train --target-epsilon 2 --clip-norm 0.5          # school-level DP, σ calibrated
+fedpriv train --dp-mechanism tree --server-opt adam --server-lr 0.1   # DP-FTRL, no sampling
 fedpriv train --dp-sgd --set local.dp_sgd.noise_multiplier=1.1 local.dp_sgd.sample_rate=0.05
 fedpriv train --secure-agg --dropout 0.2                  # server only sees the sum
 fedpriv train --aggregator krum --set aggregator_kwargs.n_byzantine=2
@@ -442,7 +524,8 @@ All five phases are done:
    card and datasheet.
 
 Every roadmap item is done, including results on real data (OULAD), a
-hosted dashboard and a verified Docker deployment. See [ROADMAP.md](ROADMAP.md).
+hosted dashboard and a verified Docker deployment. Two extensions followed:
+the demo GIF of the dashboard and DP-FTRL. See [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -467,6 +550,8 @@ hosted dashboard and a verified Docker deployment. See [ROADMAP.md](ROADMAP.md).
 - Baruch, Baruch & Goldberg (2019). A Little Is Enough: Circumventing Defenses for Distributed Learning.
 - Xie, Koyejo & Gupta (2020). Fall of Empires: Breaking Byzantine-Tolerant SGD by Inner Product Manipulation.
 - Carlini et al. (2022). Membership Inference Attacks From First Principles. *(LiRA)*
+- Kairouz et al. (2021). Practical and Private (Deep) Learning without Sampling or Shuffling. *(DP-FTRL)*
+- Honaker (2015). Efficient Use of Differentially Private Binary Trees.
 - Yeom et al. (2018). Privacy Risk in Machine Learning: Analyzing the Connection to Overfitting.
 - Zhu, Liu & Han (2019). Deep Leakage from Gradients.
 - Steinke, Nasr & Jagielski (2023). Privacy Auditing with One (1) Training Run.

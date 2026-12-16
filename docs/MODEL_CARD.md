@@ -12,8 +12,9 @@ Numbers come from the committed reference run
 - **Architecture:** L2-regularized logistic regression (9 parameters) by
   default; a one-hidden-layer MLP (64 units) is also available.
 - **Training:** federated across schools with FedAvg (10 of 20 schools per
-  round, 30 rounds). Optional school-level DP-FedAvg, student-level DP-SGD,
-  secure aggregation and robust aggregation.
+  round, 30 rounds). Optional school-level DP-FedAvg, DP-FTRL on a fixed
+  rota (no random sampling), student-level DP-SGD, secure aggregation and
+  robust aggregation.
 - **Decision threshold:** chosen to maximise F1 on validation data, computed
   from per-school confusion counts so that no school shares predictions.
 - **Version:** `fedpriv` 0.2.0. Research code, MIT license.
@@ -110,7 +111,12 @@ lower bound stays below the accountant at every budget.
 - On OULAD at ε ≤ 2, F1 looks acceptable (0.57–0.61) while AUROC is near
   chance: with 44% at risk, flagging everyone scores F1 ≈ 0.61. Judge a
   private model by AUROC or calibration, not F1 alone.
-- With 20 schools, DP is expensive: AUROC falls by 0.06 at ε = 4. More
-  schools per round lower the noise per school and narrow that gap.
+- With 20 schools and the plain server step of 1 used in the headline
+  results, DP is expensive: AUROC falls by 0.06 at ε = 4. A server step of
+  0.1 cuts that to 0.004, so tune the server step before deploying a private
+  model. More schools per round also lower the noise per school.
+- If schools cannot be sampled at random, use DP-FTRL with FedAdam
+  (`configs/dp_ftrl.yaml`). With a plain server step of 1 it is worse than
+  DP-FedAvg (see the README).
 - Subgroup-gap estimates are noisy at this test-set size. Do not read a
   difference smaller than its CI as a real effect.

@@ -18,6 +18,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.patches
 import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
@@ -372,9 +373,45 @@ def fig_fairness_dp(results: dict, out: Path) -> None:
     _save(fig, out / "fairness_under_dp.png")
 
 
+def fig_dp_ftrl(results: dict, out: Path) -> None:
+    """AUROC vs ε for the three DP mechanisms, one panel per server step."""
+    ftrl = results.get("dp_ftrl")
+    if not ftrl:
+        return
+    eps = np.array(ftrl["epsilons"], dtype=float)
+    order = np.argsort(eps)
+    names = {"poisson": "DP-FedAvg, random sampling", "cyclic": "DP-FedAvg, fixed rota",
+             "tree": "DP-FTRL, fixed rota"}
+    colors = {"poisson": SERIES[0], "cyclic": SERIES[1], "tree": SERIES[2]}
+    servers = list(ftrl["servers"])
+    fig, axes = plt.subplots(1, len(servers), figsize=(4.0 * len(servers), 3.9),
+                             sharex=True, sharey=True)
+    axes = np.atleast_1d(axes)
+    for ax, server in zip(axes, servers):
+        res = ftrl["servers"][server]
+        for mech in ("poisson", "cyclic", "tree"):
+            y = np.array(res[mech]["auroc"])[order]
+            ci = np.array(res[mech]["auroc_ci"])[order]
+            ax.fill_between(eps[order], np.clip(y - ci, 0, 1), np.clip(y + ci, 0, 1),
+                            color=colors[mech], alpha=0.07, lw=0)
+            ax.plot(eps[order], y, color=colors[mech], marker="o", ms=5, label=names[mech])
+        _ref_line(ax, res["no_dp"]["auroc"], "no DP")
+        _plain_log_x(ax, np.round(eps[order], 1))
+        ax.set_xlabel("privacy budget ε (log scale)")
+        ax.set_title(server)
+    axes[0].set_ylabel("test AUROC")
+    lo, hi = axes[0].get_ylim()
+    axes[0].set_ylim(max(lo, 0.45), hi + 0.04 * (hi - lo))
+    handles, labels = axes[0].get_legend_handles_labels()
+    handles.append(matplotlib.patches.Patch(color=TEXT_2, alpha=0.15, lw=0))
+    labels.append(f"95% CI over {len(results.get('meta', {}).get('seeds', [])) or 'the'} seeds")
+    fig.legend(handles, labels, loc="lower center", ncol=4, bbox_to_anchor=(0.5, -0.06))
+    _save(fig, out / "dp_ftrl.png")
+
+
 FIGURES = [fig_privacy_utility, fig_convergence, fig_school_fairness, fig_leakage,
            fig_compression, fig_robustness, fig_privacy_audit, fig_lira, fig_heterogeneity,
-           fig_fairness_dp]
+           fig_fairness_dp, fig_dp_ftrl]
 
 
 def generate_all(results: dict, out_dir: Path) -> None:
