@@ -45,6 +45,53 @@ std 0.1 drives recovery to zero.
 
 ![Update inversion](docs/results/figures/gradient_leakage.png)
 
+**Malicious schools.** Four of the 20 schools are compromised for the whole
+run. Model replacement drops FedAvg from 0.794 to 0.303 AUROC, and large
+Gaussian updates drop it to 0.735. Every robust rule holds at 0.78–0.79.
+The subtler attacks (sign flip, label flip, ALIE, IPM) barely move even plain
+FedAvg on this convex model. Krum costs about 0.01 AUROC when nobody attacks,
+because it keeps a single update.
+
+![Byzantine robustness](docs/results/figures/byzantine_robustness.png)
+
+**Membership inference.** LiRA (Carlini et al. 2022) with 16 shadow
+federations of the same training procedure, over 800 candidate students:
+
+| Global model | Attack AUC | TPR at 1% FPR | Model AUROC | ε |
+|---|---|---|---|---|
+| Logistic regression | 0.472 | 0.003 | 0.818 | — |
+| MLP-64, no regularization | **0.569** | 0.010 | 0.777 | — |
+| MLP-64 + student-level DP-SGD | 0.520 | 0.013 | 0.814 | 8.1 (per student) |
+| MLP-64 + school-level DP-FedAvg | 0.469 | 0.008 | 0.650 | 8.0 (per school) |
+
+The 9-parameter logistic model leaks nothing measurable. The overparameterized
+MLP leaks on average, but no configuration beats chance at low FPR. Student-level
+DP-SGD removes most of the signal and, acting as a regularizer, also recovers
+the accuracy the unregularized MLP lost.
+
+![LiRA ROC](docs/results/figures/lira_roc.png)
+
+**Privacy audit.** The accountant proves an upper bound on ε. To check that
+the code does what the proof assumes, each DP-FedAvg run includes 1,000
+canary schools, half of which secretly join the population and always upload
+a clipped random direction. Scoring the canaries against the final model
+gives a rigorous 95% lower bound (Steinke, Nasr & Jagielski 2023) and a
+point estimate (Andrew et al. 2024), both from a single training run:
+
+| Accountant ε | One-run estimate | 95% lower bound |
+|---|---|---|
+| 16 | 5.68 | 2.02 |
+| 8 | 4.25 | 1.30 |
+| 4 | 2.65 | 0.85 |
+| 2 | 1.37 | 0.32 |
+| 1 | 0.83 | 0.46 |
+
+The empirical leakage never exceeds the proven bound. The gap at large ε is
+expected: the accountant assumes an attacker who sees every intermediate model,
+while this audit only sees the final one.
+
+![Privacy audit](docs/results/figures/privacy_audit.png)
+
 ---
 
 ## What is implemented
@@ -56,7 +103,7 @@ std 0.1 drives recovery to zero.
 | **Privacy accounting** | Exact RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tight RDP→(ε, δ) conversion. Cross-checked against Google's `dp-accounting` in the tests |
 | **Secure aggregation** | Bonawitz et al. (2017): X25519 key agreement, HKDF + ChaCha20 pairwise and self masks over ℤ/2⁶⁴ fixed point, Shamir t-of-n sharing for dropout recovery. Wired into training; bit-exact with plain FedAvg |
 | **Robustness** | Coordinate median, trimmed mean, Krum, Multi-Krum, norm bounding. Byzantine attacks: sign flip, Gaussian, model replacement, label flipping, ALIE (Baruch et al. 2019), IPM (Xie et al. 2020) |
-| **Attacks** | Loss-threshold and LiRA (Carlini et al. 2022) membership inference reporting TPR at low FPR; analytic update inversion against real multi-step updates |
+| **Attacks and auditing** | LiRA (Carlini et al. 2022) and loss-threshold membership inference reporting TPR at low FPR; analytic update inversion against real multi-step updates; one-run canary audit of DP-FedAvg with a rigorous ε lower bound (Steinke et al. 2023) and estimate (Andrew et al. 2024) |
 | **Evaluation** | AUROC, AUPRC, Brier, ECE; F1 at a federated validation threshold; per-school fairness; subgroup gaps (equal opportunity, FPR) by gender, income and disability |
 | **Communication** | QSGD stochastic quantization with exact wire-size accounting |
 | **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; federated standardization from per-school sufficient statistics |
@@ -75,8 +122,8 @@ pip install -e ".[dev]"
 
 ```bash
 fedpriv train --config configs/dp_fedavg.yaml        # DP-FedAvg at ε = 4
-fedpriv experiment --quick                           # every experiment, 2 seeds, ~15 s
-fedpriv experiment                                   # reference run: 5 seeds, ~4 min
+fedpriv experiment --quick                           # every experiment, 2 seeds, ~30 s
+fedpriv experiment                                   # reference run: 5 seeds, ~8 min
 pytest                                               # test suite
 ```
 
@@ -101,7 +148,7 @@ fedpriv privacy --sigma 1.1 --q 0.5 --rounds 30
 fedpriv privacy --target-epsilon 4 --q 0.5 --rounds 30
 
 # Experiments and figures
-fedpriv experiment --only dp_sweep robust --seeds 3
+fedpriv experiment --only dp_sweep byzantine lira privacy_audit --seeds 3
 python -m fedpriv.viz.figures results/experiment_results.json
 fedpriv centralized
 ```
@@ -172,9 +219,10 @@ tests/                          # unit, property-based and end-to-end tests
 
 ## Roadmap
 
-Phase 1 (correctness and foundation) is done. Next come privacy auditing
-with canaries, the Byzantine attack × defense matrix, a real dataset, modern
-server optimizers, and a networked deployment. See [ROADMAP.md](ROADMAP.md).
+Phases 1 (correctness and foundation) and 2 (attacks and defenses that are
+actually tested) are done. Next come a real dataset, modern server optimizers
+and personalization, subgroup fairness under DP, and a networked deployment.
+See [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -195,3 +243,6 @@ server optimizers, and a networked deployment. See [ROADMAP.md](ROADMAP.md).
 - Carlini et al. (2022). Membership Inference Attacks From First Principles. *(LiRA)*
 - Yeom et al. (2018). Privacy Risk in Machine Learning: Analyzing the Connection to Overfitting.
 - Zhu, Liu & Han (2019). Deep Leakage from Gradients.
+- Steinke, Nasr & Jagielski (2023). Privacy Auditing with One (1) Training Run.
+- Andrew et al. (2024). One-shot Empirical Privacy Estimation for Federated Learning.
+- Dong, Roth & Su (2022). Gaussian Differential Privacy.

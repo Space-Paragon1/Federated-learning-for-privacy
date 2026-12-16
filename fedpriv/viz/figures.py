@@ -238,17 +238,24 @@ def fig_privacy_audit(results: dict, out: Path) -> None:
     if not audit:
         return
     rows = sorted(audit["rows"], key=lambda r: r["epsilon_theory"])
-    fig, ax = plt.subplots(figsize=(6.5, 3.8))
-    x = np.arange(len(rows))
-    ax.bar(x - 0.2, [r["epsilon_theory"] for r in rows], width=0.38, color=SERIES[0],
-           label="accountant upper bound ε")
-    ax.bar(x + 0.2, [r["epsilon_lower_bound"] for r in rows], width=0.38, color=SERIES[1],
-           label="empirical lower bound ε (canary audit)")
-    ax.set_xticks(x)
-    ax.set_xticklabels([r["label"] for r in rows], fontsize=9)
-    ax.set_ylabel("ε")
-    ax.set_title("Privacy audit: provable vs empirically demonstrated leakage")
-    ax.legend(loc="upper left")
+    fig, ax = plt.subplots(figsize=(7, 0.6 * len(rows) + 1.6))
+    y = np.arange(len(rows))
+    lb = [r["epsilon_lower_bound"] for r in rows]
+    est = [r["epsilon_estimate"] for r in rows]
+    theory = [r["epsilon_theory"] for r in rows]
+    ax.hlines(y, lb, theory, color=GRID, lw=3, zorder=1)
+    ax.scatter(lb, y, color=SERIES[1], s=50, zorder=3, label="95% lower bound (Steinke et al.)")
+    ax.scatter(est, y, color=SERIES[0], s=50, zorder=3, label="one-run estimate (Andrew et al.)")
+    ax.scatter(theory, y, facecolor="white", edgecolor=TEXT_2, s=50, lw=1.5, zorder=3,
+               label="accountant upper bound")
+    ax.set_yticks(y)
+    ax.set_yticklabels([f"DP-FedAvg at ε = {t:.0f}" for t in theory], fontsize=9)
+    ax.set_xlabel("ε  (δ = 1e-5)")
+    ax.set_title(f"Privacy audit with {audit['rows'][0]['n_canaries']} canary schools, "
+                 "one training run each")
+    ax.grid(axis="y", visible=False)
+    ax.set_ylim(-0.6, len(rows) - 0.4 + 0.55)
+    ax.legend(loc="upper center", ncol=3, fontsize=8, bbox_to_anchor=(0.5, 1.0))
     _save(fig, out / "privacy_audit.png")
 
 
@@ -256,20 +263,30 @@ def fig_lira(results: dict, out: Path) -> None:
     lira = results.get("lira")
     if not lira:
         return
-    fig, ax = plt.subplots(figsize=(4.8, 4.4))
+    fig, ax = plt.subplots(figsize=(8.2, 4.4))
     for i, row in enumerate(lira["rows"][:4]):
         fpr, tpr = np.array(row["roc_fpr"]), np.array(row["roc_tpr"])
-        ax.plot(np.maximum(fpr, 1e-4), np.maximum(tpr, 1e-4), color=SERIES[i],
-                label=f"{row['label']}: TPR@1% = {row['tpr_at_fpr1']:.3f}")
+        ax.plot(np.maximum(fpr, 1e-4), np.maximum(tpr, 1e-4), color=SERIES[i], lw=1.8,
+                label=f"{row['label']}  (AUC {row['auc']:.2f}, TPR@1% {row['tpr_at_fpr1']:.3f})")
     ax.plot([1e-4, 1], [1e-4, 1], color=TEXT_2, lw=1, ls="--")
+    ax.annotate("chance", xy=(0.2, 0.2), xytext=(4, -12), textcoords="offset points",
+                color=TEXT_2, fontsize=9)
+    for axis in (ax.xaxis, ax.yaxis):
+        axis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.set_xscale("log")
     ax.set_yscale("log")
+    ticks = [0.001, 0.01, 0.1, 1]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"{t:g}" for t in ticks])
+    ax.set_yticks(ticks)
+    ax.set_yticklabels([f"{t:g}" for t in ticks])
     ax.set_xlim(1e-3, 1)
     ax.set_ylim(1e-3, 1)
+    ax.set_aspect("equal")
     ax.set_xlabel("false positive rate")
     ax.set_ylabel("true positive rate")
-    ax.set_title("LiRA membership inference (log-log ROC)")
-    ax.legend(loc="lower right", fontsize=8)
+    ax.set_title("LiRA membership inference on the global model")
+    ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5), fontsize=8)
     _save(fig, out / "lira_roc.png")
 
 

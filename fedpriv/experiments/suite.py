@@ -3,8 +3,7 @@
 Every configuration is run over several seeds (each seed re-splits every
 school's data and re-initialises training), and results are reported as
 mean ± 95% confidence-interval half-width. Results go to
-``results/experiment_results.json`` and a Markdown summary to
-``results/summary.md``.
+``results/experiment_results.json`` and figures to ``results/figures/``.
 
 Usage::
 
@@ -194,6 +193,97 @@ def exp_gradient_leakage(ctx: Context) -> None:
               f"best-match cosine {r['mean_best_cosine']:.3f}  recovered {r['frac_recovered']:.0%}")
 
 
+def exp_byzantine(ctx: Context) -> None:
+    """Attack × defense matrix: 20% of schools are malicious for the whole run."""
+    from fedpriv.attacks.byzantine import make_attacker
+
+    if ctx.quick:
+        attacks = ["none", "scaling", "alie"]
+        aggs = ["fedavg", "coord_median", "krum"]
+    else:
+        attacks = ["none", "sign_flip", "gaussian", "scaling", "label_flip", "alie", "ipm"]
+        aggs = ["fedavg", "coord_median", "trimmed_mean", "krum", "multi_krum", "norm_bounded"]
+    frac = 0.2
+    expected_bad = max(1, int(round(frac * 0.5 * 20)))
+    kwargs = {"krum": {"n_byzantine": expected_bad}, "multi_krum": {"n_byzantine": expected_bad},
+              "trimmed_mean": {"trim_frac": frac}}
+    auroc, ci, worst = {}, {}, {}
+    for attack in attacks:
+        auroc[attack], ci[attack], worst[attack] = {}, {}, {}
+        for agg in aggs:
+            res = run_seeds(
+                ctx, lambda s, a=agg: ctx.config(s, aggregator=a, eval_every=ctx.rounds,
+                                                 aggregator_kwargs=kwargs.get(a, {})),
+                attacker_factory=lambda ds, s, at=attack: make_attacker(
+                    at, ds.client_ids, frac, np.random.default_rng(10_000 + s)))
+            auroc[attack][agg] = res["final"]["auroc"]
+            ci[attack][agg] = res["final_ci"].get("auroc", 0.0)
+            worst[attack][agg] = res["final"]["worst_f1"]
+        row = "  ".join(f"{a}={auroc[attack][a]:.3f}" for a in aggs)
+        print(f"  {attack:11s} {row}")
+    ctx.results["byzantine_matrix"] = {
+        "attacks": attacks, "aggregators": aggs, "auroc": auroc, "auroc_ci": ci,
+        "worst_f1": worst, "frac_malicious": frac, "n_clients": 20,
+        "n_malicious": int(round(frac * 20)),
+    }
+
+
+def exp_lira(ctx: Context) -> None:
+    """LiRA membership inference against the final federated model."""
+    from fedpriv.experiments.lira import run_lira
+    from fedpriv.fl.client import DPSGDConfig
+    from fedpriv.privacy.dp import DPConfig
+
+    def base(model: str, **kw) -> FLConfig:
+        cfg = ctx.config(0, model=model, **kw)
+        cfg.local.steps, cfg.local.lr, cfg.local.l2 = 100, 0.2, 0.0
+        return cfg
+
+    mlp = {"model_kwargs": {"hidden": 64}}
+    dpsgd = base("mlp", **mlp)
+    dpsgd.local.steps = 20
+    dpsgd.local.dp_sgd = DPSGDConfig(enabled=True, noise_multiplier=1.5, clip_norm=1.0,
+                                     sample_rate=0.1)
+    dpfed = base("mlp", **mlp)
+    dpfed.dp = DPConfig(enabled=True, target_epsilon=8.0, clip_norm=1.0)
+    settings = [
+        ("Logistic regression", base("logreg")),
+        ("MLP-64", base("mlp", **mlp)),
+        ("MLP-64 + student-level DP-SGD", dpsgd),
+        ("MLP-64 + school-level DP (ε = 8)", dpfed),
+    ]
+    rows = []
+    for label, cfg in settings:
+        r = run_lira(ctx.dataset(0), cfg, per_school=40, n_shadow=4 if ctx.quick else 16, seed=0)
+        r["label"] = label
+        rows.append(r)
+        eps = r["epsilon_student"] or r["epsilon_school"]
+        eps_s = f"  ε={eps:.1f}" if eps else ""
+        print(f"  {label:34s} attack AUC {r['auc']:.3f}  TPR@1%FPR {r['tpr_at_fpr1']:.3f}  "
+              f"TPR@0.1%FPR {r['tpr_at_fpr01']:.3f}  model AUROC {r['target_auroc']:.3f}{eps_s}")
+    ctx.results["lira"] = {"rows": rows}
+
+
+def exp_privacy_audit(ctx: Context) -> None:
+    """One-run canary audit of DP-FedAvg: empirical ε vs the accountant's ε."""
+    from fedpriv.privacy.audit import audit_dp_fedavg
+    from fedpriv.privacy.dp import DPConfig
+
+    targets = [8.0, 2.0] if ctx.quick else [16.0, 8.0, 4.0, 2.0, 1.0]
+    m = 500 if ctx.quick else 1000
+    rows = []
+    for eps in targets:
+        cfg = ctx.config(0, model="mlp", model_kwargs={"hidden": 128}, eval_every=ctx.rounds)
+        cfg.local.steps = 50
+        cfg.dp = DPConfig(enabled=True, target_epsilon=eps, clip_norm=1.0)
+        r = audit_dp_fedavg(ctx.dataset(0), cfg, m, np.random.default_rng(int(eps * 100)))
+        r["label"] = f"ε = {eps:g}"
+        rows.append(r)
+        print(f"  accountant ε {r['epsilon_theory']:5.2f}   estimate {r['epsilon_estimate']:5.2f}"
+              f"   95% lower bound {r['epsilon_lower_bound']:5.2f}   ({m} canaries)")
+    ctx.results["privacy_audit"] = {"rows": rows, "n_canaries": m, "rounds": ctx.rounds}
+
+
 def exp_personalization(ctx: Context) -> None:
     runs = ctx.results.get("_fedavg_runs")
     if not runs:
@@ -227,6 +317,10 @@ EXPERIMENTS: dict[str, tuple[str, Callable[[Context], None]]] = {
     "gradient_leakage": ("Update inversion vs batch size and client-side noise",
                          exp_gradient_leakage),
     "personalization": ("Personalisation by local fine-tuning", exp_personalization),
+    "byzantine": ("Byzantine attacks × robust aggregators (20% malicious schools)",
+                  exp_byzantine),
+    "lira": ("LiRA membership inference on the federated model", exp_lira),
+    "privacy_audit": ("Canary audit of DP-FedAvg (one training run)", exp_privacy_audit),
 }
 
 

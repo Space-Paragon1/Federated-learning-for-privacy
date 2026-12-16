@@ -100,7 +100,8 @@ def _logit_confidence(p: np.ndarray, y: np.ndarray) -> np.ndarray:
 def lira_attack(train_fn: Callable[[np.ndarray, np.random.Generator], np.ndarray],
                 model: Model, x_pool: np.ndarray, y_pool: np.ndarray,
                 target_mask: np.ndarray, theta_target: np.ndarray,
-                rng: np.random.Generator, n_shadow: int = 16) -> MIAResult:
+                rng: np.random.Generator, n_shadow: int = 16,
+                global_variance: bool | None = None, return_scores: bool = False):
     """Online LiRA (Carlini et al., 2022) over a candidate pool.
 
     ``train_fn(mask, rng)`` trains a model on the pool records where
@@ -109,7 +110,14 @@ def lira_attack(train_fn: Callable[[np.ndarray, np.random.Generator], np.ndarray
     independently with probability ½, which gives about ``n_shadow/2`` IN
     and OUT models per record. ``target_mask`` marks the pool records the
     target model was actually trained on.
+
+    With fewer than 64 shadow models Carlini et al. recommend one variance
+    shared by all records (``global_variance``, the default in that regime),
+    because per-record variances from a handful of models are too noisy.
+    With ``return_scores`` the per-record log-likelihood ratios come back too.
     """
+    if global_variance is None:
+        global_variance = n_shadow < 64
     n = len(y_pool)
     conf = np.empty((n_shadow, n))
     inc = np.empty((n_shadow, n), dtype=bool)
@@ -119,14 +127,19 @@ def lira_attack(train_fn: Callable[[np.ndarray, np.random.Generator], np.ndarray
         conf[s] = _logit_confidence(model.predict_proba(theta_s, x_pool), y_pool)
 
     target_conf = _logit_confidence(model.predict_proba(theta_target, x_pool), y_pool)
-    scores = np.empty(n)
-    for i in range(n):
-        c_in, c_out = conf[inc[:, i], i], conf[~inc[:, i], i]
-        mu_in = c_in.mean() if len(c_in) else conf[:, i].mean()
-        mu_out = c_out.mean() if len(c_out) else conf[:, i].mean()
-        # Global variances are more stable than per-example ones with few shadows.
-        sd_in = max(np.std(c_in) if len(c_in) > 1 else 0.0, 1e-3)
-        sd_out = max(np.std(c_out) if len(c_out) > 1 else 0.0, 1e-3)
-        scores[i] = (norm.logpdf(target_conf[i], mu_in, sd_in)
-                     - norm.logpdf(target_conf[i], mu_out, sd_out))
-    return score_attack(scores[target_mask], scores[~target_mask], "lira")
+    col_mean = conf.mean(axis=0)
+    n_in, n_out = inc.sum(axis=0), (~inc).sum(axis=0)
+    mu_in = np.where(n_in > 0, np.where(inc, conf, 0).sum(0) / np.maximum(n_in, 1), col_mean)
+    mu_out = np.where(n_out > 0, np.where(~inc, conf, 0).sum(0) / np.maximum(n_out, 1), col_mean)
+    resid_in = np.where(inc, conf - mu_in, np.nan)
+    resid_out = np.where(~inc, conf - mu_out, np.nan)
+    if global_variance:
+        sd_in = np.full(n, max(float(np.nanstd(resid_in)), 1e-3))
+        sd_out = np.full(n, max(float(np.nanstd(resid_out)), 1e-3))
+    else:
+        with np.errstate(invalid="ignore"):
+            sd_in = np.maximum(np.nan_to_num(np.nanstd(resid_in, axis=0)), 1e-3)
+            sd_out = np.maximum(np.nan_to_num(np.nanstd(resid_out, axis=0)), 1e-3)
+    scores = norm.logpdf(target_conf, mu_in, sd_in) - norm.logpdf(target_conf, mu_out, sd_out)
+    result = score_attack(scores[target_mask], scores[~target_mask], "lira")
+    return (result, scores) if return_scores else result

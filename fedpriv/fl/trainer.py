@@ -71,6 +71,7 @@ class RunResult:
     subgroups: dict
     theta: np.ndarray
     threshold: float
+    theta0: np.ndarray | None = None   # initial parameters (white-box auditing)
 
     def to_dict(self) -> dict:
         return {
@@ -161,24 +162,36 @@ def _secure_round(cfg: FLConfig, dp: DPConfig, secagg: SecureAggregator, mat: np
 
 
 def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = None,
-                  verbose: bool = False, attacker=None) -> RunResult:
+                  verbose: bool = False, attacker=None,
+                  canaries: np.ndarray | None = None) -> RunResult:
     """Train a global model across the schools in ``ds``.
 
     ``attacker`` (optional) has ``poison_data(client_id, x, y)`` (data
     poisoning before local training), ``corrupt_round(client_ids, deltas, rng)``
     (rewrites malicious rows before aggregation) and ``describe()``.
     See ``fedpriv.attacks.byzantine``.
+
+    ``canaries`` (optional, DP only) is a (k, n_params) array of unit vectors.
+    Each acts as an extra client that joins the population, is Poisson-sampled
+    like any school and always uploads ``clip_norm · c``. They exist only to
+    audit the privacy guarantee (``fedpriv.privacy.audit``).
     """
     rng = np.random.default_rng(cfg.seed)
     model = model or build_model(cfg.model, ds.n_features, **cfg.model_kwargs)
     theta = model.init_params(rng)
+    theta0 = theta.copy()
     client_ids = ds.client_ids
     n_params = model.n_params
 
     dp = _resolve_dp(cfg)
     sampling = "poisson" if dp.enabled else cfg.sampling
     accountant = RDPAccountant() if dp.enabled else None
-    expected_clients = cfg.client_frac * len(client_ids)
+    n_canaries = 0 if canaries is None else len(canaries)
+    if n_canaries and (not dp.enabled or cfg.secure_agg):
+        raise ValueError("Canaries audit central DP-FedAvg; enable dp, without secure_agg.")
+    if n_canaries and canaries.shape[1] != n_params:
+        raise ValueError(f"canaries must have {n_params} columns")
+    expected_clients = cfg.client_frac * (len(client_ids) + n_canaries)
 
     per_round: list[dict] = []
     sys_rounds: list[RoundSystemMetrics] = []
@@ -214,6 +227,9 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
         mat = np.array(deltas).reshape(len(deltas), n_params)
         if attacker is not None and len(mat):
             mat = attacker.corrupt_round(sched.survivors, mat, rng)
+        if n_canaries:
+            joined = rng.random(n_canaries) < cfg.client_frac
+            mat = np.vstack([mat, dp.clip_norm * canaries[joined]])
 
         if cfg.secure_agg:
             update, info = _secure_round(cfg, dp, secagg, mat, np.asarray(weights, float),
@@ -286,6 +302,6 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
 
     return RunResult(
         config=config, per_round=per_round, final=final, privacy=privacy,
-        system=compute_system_summary(sys_rounds, auroc_curve), subgroups=groups,
+        system=compute_system_summary(sys_rounds, auroc_curve), subgroups=groups, theta0=theta0,
         theta=theta, threshold=threshold,
     )

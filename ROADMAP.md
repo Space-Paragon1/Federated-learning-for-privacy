@@ -45,9 +45,9 @@ Goal: every number in the README is defensible.
 
 ## Phase 2: Attacks that measure something, defenses that get tested
 
-- [ ] **Byzantine attack suite:** sign-flip, scaling/model replacement, Gaussian noise, label flipping, and "A Little Is Enough" (Baruch et al. 2019), run as an attack × aggregator matrix. Add Multi-Krum and norm-bounding defenses.
-- [ ] **LiRA membership inference** (Carlini et al. 2022) with shadow models, reporting TPR at FPR = 0.1% and 1%.
-- [ ] **Privacy auditing with canaries:** an empirical ε lower bound next to the accountant's upper bound (Jagielski et al. 2020; Steinke, Nasr & Jagielski 2023).
+- [x] **Byzantine attack suite:** sign-flip, scaling/model replacement, Gaussian noise, label flipping, and "A Little Is Enough" (Baruch et al. 2019), run as an attack × aggregator matrix. Add Multi-Krum and norm-bounding defenses.
+- [x] **LiRA membership inference** (Carlini et al. 2022) with shadow models, reporting TPR at FPR = 0.1% and 1%.
+- [x] **Privacy auditing with canaries:** an empirical ε lower bound next to the accountant's upper bound (Jagielski et al. 2020; Steinke, Nasr & Jagielski 2023).
 - [x] **Student-level DP:** local DP-SGD with per-example clipping, with ε reported for both privacy units.
 - [x] **Real secure aggregation** (Bonawitz et al. 2017): fixed-point encoding in ℤ/2⁶⁴ℤ (ℤ/2³²ℤ optional), X25519 key agreement feeding PRG masks, and Shamir secret sharing to recover from dropouts. Wired into the training loop and tested for bit-exactness.
 - [x] **Realistic gradient inversion:** attack the update a client actually uploads (FedSGD vs multi-step FedAvg, batch size sweep).
