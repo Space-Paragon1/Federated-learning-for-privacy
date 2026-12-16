@@ -1,6 +1,7 @@
 """Federated dataset container, per-school splits and federated standardisation."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -120,6 +121,16 @@ def federated_standardize(ds: FederatedDataset) -> FederatedDataset:
 DEFAULT_CSV = Path("data/synthetic/students.csv")
 
 
+def dataset_from_frame(df: pd.DataFrame, seed: int = 42, val_frac: float = 0.1,
+                       test_frac: float = 0.2, name: str = "synthetic",
+                       features: list[str] | None = None) -> FederatedDataset:
+    """Split an in-memory student table per school and standardise it federatedly."""
+    features = features or [f for f in FEATURES if f in df.columns]
+    ds = split_by_client(df, features, seed=seed, val_frac=val_frac, test_frac=test_frac,
+                         name=name)
+    return federated_standardize(ds)
+
+
 def load_dataset(path: Path | str | None = None, seed: int = 42, val_frac: float = 0.1,
                  test_frac: float = 0.2, generate_if_missing: bool = True) -> FederatedDataset:
     """Load a student CSV (generating the default synthetic set if needed),
@@ -131,8 +142,10 @@ def load_dataset(path: Path | str | None = None, seed: int = 42, val_frac: float
         from fedpriv.data.synthetic import SyntheticConfig, write
 
         write(SyntheticConfig(), path.parent)
-    df = pd.read_csv(path)
-    features = [f for f in FEATURES if f in df.columns]
-    ds = split_by_client(df, features, seed=seed, val_frac=val_frac, test_frac=test_frac,
-                         name=path.stem)
-    return federated_standardize(ds)
+    meta_path = path.parent / "meta.json"
+    features = None
+    if meta_path.exists():                 # e.g. OULAD declares its own feature list
+        features = json.loads(meta_path.read_text()).get("features")
+    name = path.parent.name if path.stem == "students" else path.stem
+    return dataset_from_frame(pd.read_csv(path), seed, val_frac, test_frac, name=name,
+                              features=features)

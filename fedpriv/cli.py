@@ -3,6 +3,7 @@
 Commands
 --------
   data         generate the synthetic student dataset
+  oulad        build the federated OULAD table from the downloaded CSVs
   train        run one federated training job (YAML config + flag overrides)
   centralized  train the pooled-data baseline
   experiment   run the full multi-seed experiment suite
@@ -79,6 +80,10 @@ def cmd_train(args: argparse.Namespace) -> None:
           f"(threshold {f['threshold']:.2f})   Brier {f['brier']:.3f}")
     print(f"  per-school F1: worst {f['worst_f1']:.3f}  mean {f['mean_f1']:.3f}  "
           f"best {f['best_f1']:.3f}")
+    if result.personalized:
+        pz = result.personalized
+        print(f"  personal models (Ditto): AUROC {pz['auroc']:.3f}   per-school F1 worst "
+              f"{pz['worst_f1']:.3f}  mean {pz['mean_f1']:.3f}")
     if result.privacy.get("enabled"):
         pr = result.privacy
         print(f"  school-level DP: (ε={pr['epsilon']:.2f}, δ={pr['delta']:g}) "
@@ -127,6 +132,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("data", help="generate synthetic data", add_help=False)
+    sub.add_parser("oulad", help="build the OULAD table from downloaded CSVs", add_help=False)
 
     p_train = sub.add_parser("train", help="run one federated training job")
     _add_train_args(p_train)
@@ -157,6 +163,11 @@ def main(argv: list[str] | None = None) -> None:
     p_p.set_defaults(func=cmd_privacy)
 
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "oulad":
+        from fedpriv.data.oulad import main as oulad_main
+
+        oulad_main(argv[1:])
+        return
     if argv and argv[0] == "data":
         from fedpriv.data.synthetic import main as data_main
 

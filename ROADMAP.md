@@ -54,11 +54,11 @@ Goal: every number in the README is defensible.
 
 ## Phase 3: Real data, stronger models, modern algorithms
 
-- [ ] **Real dataset:** OULAD (Open University Learning Analytics, 32,593 students, CC-BY 4.0), using course presentations as natural clients. Optionally UCI Student Performance (2 schools).
+- [ ] **Real dataset:** OULAD (Open University Learning Analytics, 32,593 students, CC-BY 4.0), using course presentations as natural clients. Optionally UCI Student Performance (2 schools). *The loader and early-warning feature pipeline are done (`fedpriv oulad`); results wait on downloading the dataset.*
 - [x] **Synthetic generator v2** with tunable heterogeneity: Dirichlet label skew, quantity skew, covariate and concept shift, plus a nonlinear signal.
 - [x] **Model abstraction:** logistic regression and an MLP behind one interface (flat parameter vectors, per-example gradients).
-- [ ] **Modern FL algorithms:** FedAvgM, FedAdam and FedYogi server optimizers (Reddi et al. 2021), SCAFFOLD, Ditto personalization, q-FFL fair aggregation.
-- [ ] **Subgroup fairness:** equal-opportunity and calibration gaps across student demographics, and how DP widens them.
+- [x] **Modern FL algorithms:** FedAvgM, FedAdam and FedYogi server optimizers (Reddi et al. 2021), SCAFFOLD, Ditto personalization, q-FFL fair aggregation.
+- [x] **Subgroup fairness:** equal-opportunity and calibration gaps across student demographics, and how DP widens them.
 
 ## Phase 4: A real distributed system
 

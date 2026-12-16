@@ -22,6 +22,7 @@ from fedpriv.data.dataset import FederatedDataset
 from fedpriv.fl.aggregators import aggregate
 from fedpriv.fl.client import LocalTrainConfig, local_update
 from fedpriv.fl.sampling import schedule_round
+from fedpriv.fl.server_opt import ServerOptimizer
 from fedpriv.metrics.classification import (
     confusion_counts,
     evaluate_predictions,
@@ -51,6 +52,11 @@ class FLConfig:
     aggregator_kwargs: dict = field(default_factory=dict)
     weighted: bool = True              # weight fedavg by local sample count
     server_lr: float = 1.0
+    server_opt: str = "sgd"            # sgd | avgm | adagrad | adam | yogi (Reddi et al. 2021)
+    server_opt_kwargs: dict = field(default_factory=dict)
+    algorithm: str = "fedavg"          # fedavg | scaffold   (FedProx: local.fedprox_mu > 0)
+    personalization: str = "none"      # none | ditto
+    ditto_lambda: float = 0.1
     model: str = "logreg"
     model_kwargs: dict = field(default_factory=dict)
     local: LocalTrainConfig = field(default_factory=LocalTrainConfig)
@@ -72,11 +78,13 @@ class RunResult:
     theta: np.ndarray
     threshold: float
     theta0: np.ndarray | None = None   # initial parameters (white-box auditing)
+    personalized: dict | None = None   # Ditto: per-school metrics with personal models
 
     def to_dict(self) -> dict:
         return {
             "config": self.config, "per_round": self.per_round, "final": self.final,
             "privacy": self.privacy, "system": self.system, "subgroups": self.subgroups,
+            **({"personalized": self.personalized} if self.personalized else {}),
         }
 
 
@@ -121,6 +129,48 @@ def _resolve_dp(cfg: FLConfig) -> DPConfig:
                                            dp.target_delta)
         dp = DPConfig(True, sigma, dp.clip_norm, dp.target_delta, dp.target_epsilon)
     return dp
+
+
+def _evaluate_personal(model: Model, theta: np.ndarray, personal: dict, ds: FederatedDataset,
+                       threshold: float) -> dict:
+    """Per-school test metrics with each school's personal model (global if never sampled)."""
+    probs = {cid: model.predict_proba(personal.get(cid, theta), ds.clients[cid].x_test)
+             for cid in ds.client_ids}
+    fair = per_client_fairness({c: ds.clients[c].y_test for c in ds.client_ids}, probs, threshold)
+    y = np.concatenate([ds.clients[c].y_test for c in ds.client_ids])
+    p = np.concatenate([probs[c] for c in ds.client_ids])
+    groups = ds.pooled_groups()
+    return {**evaluate_predictions(y, p, threshold), **fair.to_dict(),
+            "n_personal_models": len(personal),
+            "subgroups": subgroup_gaps(y, p, groups, threshold) if groups else {}}
+
+
+def _check_algorithms(cfg: FLConfig, dp: DPConfig) -> None:
+    if cfg.algorithm not in ("fedavg", "scaffold"):
+        raise ValueError(f"unknown algorithm {cfg.algorithm!r}")
+    if cfg.personalization not in ("none", "ditto"):
+        raise ValueError(f"unknown personalization {cfg.personalization!r}")
+    stateful = cfg.algorithm == "scaffold" or cfg.aggregator == "qffl"
+    if stateful and (dp.enabled or cfg.secure_agg or cfg.local.dp_sgd.enabled):
+        raise ValueError("SCAFFOLD and q-FFL send extra per-school information (control "
+                         "variates, losses) that this implementation does not privatize; "
+                         "run them without DP and secure aggregation.")
+    if cfg.algorithm == "scaffold" and cfg.aggregator != "fedavg":
+        raise ValueError("SCAFFOLD averages updates; use aggregator='fedavg'.")
+
+
+def _qffl(mat: np.ndarray, losses: np.ndarray, q: float, lipschitz: float) -> np.ndarray:
+    """q-FedAvg step (Li, Sanjabi, Beirami & Smith, ICLR 2020).
+
+    Schools with higher loss get more say: with Δw_k = L·(w − w_k) the server
+    moves by −Σ F_k^q Δw_k / Σ (q F_k^{q−1} ||Δw_k||² + L F_k^q). With q = 0
+    this reduces to the unweighted average of the updates.
+    """
+    losses = np.maximum(losses, 1e-10)
+    dw = -lipschitz * mat                       # mat holds w_k − w
+    num = (losses[:, None] ** q * dw).sum(axis=0)
+    den = (q * losses ** (q - 1) * (dw ** 2).sum(axis=1) + lipschitz * losses ** q).sum()
+    return -num / den
 
 
 def _secure_round(cfg: FLConfig, dp: DPConfig, secagg: SecureAggregator, mat: np.ndarray,
@@ -203,19 +253,47 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
                          "individual updates (median, Krum, ...) cannot run on top of it.")
     secagg = SecureAggregator() if cfg.secure_agg else None
     secagg_aborts = 0
+    _check_algorithms(cfg, dp)
+    server = ServerOptimizer(cfg.server_opt, lr=cfg.server_lr, **cfg.server_opt_kwargs)
+    scaffold = cfg.algorithm == "scaffold"
+    c_server = np.zeros(n_params)
+    c_client = {cid: np.zeros(n_params) for cid in client_ids} if scaffold else {}
+    # c must stay the same weighted average of the c_i as the objective the updates
+    # are averaged for (by sample count, or uniform), or SCAFFOLD converges to the
+    # optimum of the wrong objective.
+    n_total = sum(ds.clients[c].n_train for c in client_ids)
+    c_weight = {cid: (ds.clients[cid].n_train / n_total if cfg.weighted else 1 / len(client_ids))
+                for cid in client_ids}
+    personal: dict = {}
 
     for r in range(1, cfg.rounds + 1):
         t0 = time.perf_counter()
         sched = schedule_round(rng, client_ids, cfg.client_frac, cfg.dropout, sampling)
 
-        deltas, weights, upload = [], [], 0
+        deltas, weights, upload, losses, dcs = [], [], 0, [], []
         for cid in sched.survivors:
             participations[cid] += 1
             c = ds.clients[cid]
             x, y = c.x_train, c.y_train
             if attacker is not None and hasattr(attacker, "poison_data"):
                 x, y = attacker.poison_data(cid, x, y)
-            delta = local_update(model, theta, x, y, cfg.local, rng)
+            if cfg.aggregator == "qffl":
+                losses.append(model.loss(theta, x, y, cfg.local.l2))
+            if cfg.personalization == "ditto":
+                v = personal.get(cid, theta)
+                ditto = LocalTrainConfig(steps=cfg.local.steps, lr=cfg.local.lr, l2=cfg.local.l2,
+                                         batch_size=cfg.local.batch_size,
+                                         fedprox_mu=cfg.ditto_lambda)
+                personal[cid] = v + local_update(model, v, x, y, ditto, rng, anchor=theta)
+            if scaffold:
+                corr = c_server - c_client[cid]
+                delta = local_update(model, theta, x, y, cfg.local, rng, correction=corr)
+                new_c = c_client[cid] - c_server - delta / (cfg.local.steps * cfg.local.lr)
+                dcs.append(new_c - c_client[cid])
+                c_client[cid] = new_c
+                upload += dense_bytes(n_params)        # control-variate update goes up too
+            else:
+                delta = local_update(model, theta, x, y, cfg.local, rng)
             if cfg.compression.enabled:
                 delta = stochastic_quantize(delta, cfg.compression.num_levels, rng)
                 upload += qsgd_bytes(n_params, cfg.compression.bits)
@@ -242,16 +320,23 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
                 clip_stats.append(info["frac_clipped"])
                 accountant.step(cfg.client_frac, dp.noise_multiplier)
             if update is not None:
-                theta = theta + cfg.server_lr * update
+                theta = server.step(theta, update)
         elif dp.enabled:
             update, info = dp_fedavg_aggregate(mat, dp, expected_clients, rng, n_params)
             clip_stats.append(info["frac_clipped"])
             accountant.step(cfg.client_frac, dp.noise_multiplier)
-            theta = theta + cfg.server_lr * update
+            theta = server.step(theta, update)
         elif len(mat):
-            w = np.asarray(weights, dtype=float) if cfg.weighted else None
-            update = aggregate(cfg.aggregator, mat, w, **cfg.aggregator_kwargs)
-            theta = theta + cfg.server_lr * update
+            if cfg.aggregator == "qffl":
+                update = _qffl(mat, np.asarray(losses), cfg.aggregator_kwargs.get("q", 1.0),
+                               1.0 / cfg.local.lr)
+            else:
+                w = np.asarray(weights, dtype=float) if cfg.weighted else None
+                update = aggregate(cfg.aggregator, mat, w, **cfg.aggregator_kwargs)
+            theta = server.step(theta, update)
+            if scaffold:
+                c_server = c_server + sum(c_weight[cid] * dc
+                                          for cid, dc in zip(sched.survivors, dcs))
         elapsed = time.perf_counter() - t0
 
         sys_rounds.append(RoundSystemMetrics(
@@ -275,6 +360,9 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
                       f"  clients={len(sched.survivors)}{eps_s}")
 
     final, threshold, groups = evaluate_model(model, theta, ds, with_subgroups=True)
+    personalized = None
+    if cfg.personalization == "ditto":
+        personalized = _evaluate_personal(model, theta, personal, ds, threshold)
     privacy = {"enabled": dp.enabled}
     if dp.enabled:
         eps, order = accountant.epsilon_and_order(dp.target_delta)
@@ -303,5 +391,6 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
     return RunResult(
         config=config, per_round=per_round, final=final, privacy=privacy,
         system=compute_system_summary(sys_rounds, auroc_curve), subgroups=groups, theta0=theta0,
+        personalized=personalized,
         theta=theta, threshold=threshold,
     )

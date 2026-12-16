@@ -51,6 +51,8 @@ def subgroup_gaps(y_true: np.ndarray, probs: np.ndarray, groups: dict[str, np.nd
       students in both groups equally likely to be flagged for support?
     * ``fpr_gap`` – |FPR(1) − FPR(0)|: are students wrongly flagged equally often?
     * ``auroc`` per group – does the ranking work equally well for both groups?
+    * ``calibration_gap`` – |(mean p − mean y)(1) − (mean p − mean y)(0)|: is the
+      predicted risk over- or under-stated by the same amount for both groups?
     """
     y = np.asarray(y_true).astype(int)
     pred = (np.asarray(probs) >= threshold).astype(int)
@@ -66,10 +68,13 @@ def subgroup_gaps(y_true: np.ndarray, probs: np.ndarray, groups: dict[str, np.nd
                 "tpr": float(pred[pos].mean()) if pos.any() else float("nan"),
                 "fpr": float(pred[neg].mean()) if neg.any() else float("nan"),
                 "auroc": roc_auc(y[m], np.asarray(probs)[m]) if m.any() else float("nan"),
+                "citl": float(np.asarray(probs)[m].mean() - y[m].mean()) if m.any()
+                else float("nan"),
             }
         out[name] = {
             "equal_opportunity_gap": abs(stats[1]["tpr"] - stats[0]["tpr"]),
             "fpr_gap": abs(stats[1]["fpr"] - stats[0]["fpr"]),
+            "calibration_gap": abs(stats[1]["citl"] - stats[0]["citl"]),
             "auroc_group0": stats[0]["auroc"],
             "auroc_group1": stats[1]["auroc"],
             "n_group1": stats[1]["n"],

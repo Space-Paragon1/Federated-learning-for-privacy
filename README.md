@@ -92,22 +92,58 @@ while this audit only sees the final one.
 
 ![Privacy audit](docs/results/figures/privacy_audit.png)
 
+**Client drift.** As the schools' true coefficients drift apart (concept
+shift 0 → 2), FedAvg ends further from the pooled optimum: excess training
+loss goes from 3.6 to 11.0 ×10⁻³. FedProx roughly halves that. SCAFFOLD's
+control variates remove it: excess loss is 0 to machine precision at every
+shift and every seed. The server optimizers FedAdam and FedYogi do not help.
+They fix poorly conditioned objectives, not drift, and on this convex problem
+they land slightly further out. Test AUROC falls from 0.81 to 0.74–0.75 for
+every algorithm, because no single global model fits schools whose true
+models differ. SCAFFOLD's lead there (0.753 vs 0.742) is inside the CI.
+
+![Client drift](docs/results/figures/heterogeneity.png)
+
+**Fairness across schools and student subgroups.** Equal-opportunity gap is
+the absolute TPR difference between the two groups of each attribute:
+
+| Setting | AUROC | Worst-school F1 | School F1 std | EO gap: gender / low income / disability |
+|---|---|---|---|---|
+| FedAvg | 0.794 | 0.285 | 0.145 | 0.048 / 0.110 / 0.096 |
+| q-FFL, q = 1 | 0.793 | 0.284 | 0.144 | 0.045 / 0.111 / 0.083 |
+| q-FFL, q = 5 | 0.786 | 0.283 | 0.145 | 0.030 / 0.105 / 0.107 |
+| Ditto, λ = 0.1 (personal models) | **0.816** | 0.272 | 0.142 | 0.035 / 0.097 / 0.085 |
+| DP-FedAvg, ε = 4 | 0.737 | 0.225 | 0.139 | 0.026 / 0.082 / 0.063 |
+
+Ditto's per-school models gain 0.022 AUROC. q-FFL does not lift the worst
+school. The lowest-F1 schools are the ones with the lowest at-risk rate
+(10–15%, against 27% overall), so at a shared threshold their precision
+drops. With only 6–13 at-risk students in each of their test sets, their F1
+is also noisy. Reweighting the training loss fixes neither. DP lowers
+every school's F1 with overall utility. It does **not** measurably widen the
+subgroup gaps here: at every ε each gap lies within the no-DP confidence
+interval. Those intervals are wide (±0.03–0.10 with 5 seeds and about 1,200
+test students), so the honest statement is "no detectable effect", not
+"no effect".
+
+![Subgroup gaps under DP](docs/results/figures/fairness_under_dp.png)
+
 ---
 
 ## What is implemented
 
 | Area | Components |
 |---|---|
-| **Federated learning** | FedAvg, FedProx, fixed or Poisson client sampling, dropout, server learning rate; logistic regression and an MLP behind one flat-parameter model interface |
+| **Federated learning** | FedAvg, FedProx, SCAFFOLD (Karimireddy et al. 2020), server optimizers FedAvgM / FedAdam / FedYogi / FedAdagrad (Reddi et al. 2021), Ditto personalization (Li et al. 2021), q-FFL fair aggregation (Li et al. 2020); fixed or Poisson client sampling, dropout; logistic regression and an MLP behind one flat-parameter model interface |
 | **Differential privacy** | School-level DP-FedAvg (McMahan et al. 2018): Poisson sampling, per-school clipping, Gaussian noise on the sum. Student-level DP-SGD inside each school (Abadi et al. 2016), which also holds against the server. Noise calibration to a target ε |
 | **Privacy accounting** | Exact RDP of the Poisson-subsampled Gaussian (Mironov, Talwar & Zhang 2019) with the tight RDP→(ε, δ) conversion. Cross-checked against Google's `dp-accounting` in the tests |
 | **Secure aggregation** | Bonawitz et al. (2017): X25519 key agreement, HKDF + ChaCha20 pairwise and self masks over ℤ/2⁶⁴ fixed point, Shamir t-of-n sharing for dropout recovery. Wired into training; bit-exact with plain FedAvg |
 | **Robustness** | Coordinate median, trimmed mean, Krum, Multi-Krum, norm bounding. Byzantine attacks: sign flip, Gaussian, model replacement, label flipping, ALIE (Baruch et al. 2019), IPM (Xie et al. 2020) |
 | **Attacks and auditing** | LiRA (Carlini et al. 2022) and loss-threshold membership inference reporting TPR at low FPR; analytic update inversion against real multi-step updates; one-run canary audit of DP-FedAvg with a rigorous ε lower bound (Steinke et al. 2023) and estimate (Andrew et al. 2024) |
-| **Evaluation** | AUROC, AUPRC, Brier, ECE; F1 at a federated validation threshold; per-school fairness; subgroup gaps (equal opportunity, FPR) by gender, income and disability |
+| **Evaluation** | AUROC, AUPRC, Brier, ECE; F1 at a federated validation threshold; per-school fairness; subgroup gaps (equal opportunity, FPR, calibration) by gender, income and disability |
 | **Communication** | QSGD stochastic quantization with exact wire-size accounting |
-| **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; federated standardization from per-school sufficient statistics |
-| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 120+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
+| **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; an OULAD loader (32,593 real students, course presentations as clients) with a leakage-safe early-warning cutoff; federated standardization from per-school sufficient statistics |
+| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 140+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
 
 ---
 
@@ -123,7 +159,7 @@ pip install -e ".[dev]"
 ```bash
 fedpriv train --config configs/dp_fedavg.yaml        # DP-FedAvg at ε = 4
 fedpriv experiment --quick                           # every experiment, 2 seeds, ~30 s
-fedpriv experiment                                   # reference run: 5 seeds, ~8 min
+fedpriv experiment                                   # reference run: 5 seeds, ~10 min
 pytest                                               # test suite
 ```
 
@@ -142,13 +178,20 @@ fedpriv train --dp-sgd --set local.dp_sgd.noise_multiplier=1.1 local.dp_sgd.samp
 fedpriv train --secure-agg --dropout 0.2                  # server only sees the sum
 fedpriv train --aggregator krum --set aggregator_kwargs.n_byzantine=2
 fedpriv train --compress --compression-bits 2 --out run.json
+fedpriv train --set algorithm=scaffold                    # or server_opt=adam server_lr=0.1
+fedpriv train --set personalization=ditto ditto_lambda=0.1
+fedpriv train --aggregator qffl --set aggregator_kwargs.q=1.0
+
+# Real data: OULAD (download it yourself, see fedpriv/data/oulad.py)
+fedpriv oulad --raw-dir ~/Downloads/OULAD --out-dir data/oulad
+fedpriv train --data data/oulad/students.csv
 
 # Privacy calculator: ε for a noise level, or the noise needed for a target ε
 fedpriv privacy --sigma 1.1 --q 0.5 --rounds 30
 fedpriv privacy --target-epsilon 4 --q 0.5 --rounds 30
 
 # Experiments and figures
-fedpriv experiment --only dp_sweep byzantine lira privacy_audit --seeds 3
+fedpriv experiment --only dp_sweep heterogeneity fairness lira --seeds 3
 python -m fedpriv.viz.figures results/experiment_results.json
 fedpriv centralized
 ```
@@ -202,9 +245,9 @@ combination instead of silently weakening one of them.
 ```
 fedpriv/
 ├── cli.py, config.py           # `fedpriv` command, YAML ⇄ dataclass config
-├── data/                       # synthetic generator, per-school splits, federated scaling
+├── data/                       # synthetic generator, OULAD loader, splits, federated scaling
 ├── models/                     # logistic regression, MLP (flat θ, per-example grads)
-├── fl/                         # client training, sampling, aggregators, training loop
+├── fl/                         # client training, sampling, aggregators, server optimizers, loop
 ├── privacy/                    # RDP accountant, DP-FedAvg, DP-SGD, secure aggregation, QSGD
 ├── attacks/                    # membership inference (loss, LiRA), update inversion, Byzantine
 ├── metrics/                    # classification, fairness, personalization, systems, CIs
@@ -219,10 +262,10 @@ tests/                          # unit, property-based and end-to-end tests
 
 ## Roadmap
 
-Phases 1 (correctness and foundation) and 2 (attacks and defenses that are
-actually tested) are done. Next come a real dataset, modern server optimizers
-and personalization, subgroup fairness under DP, and a networked deployment.
-See [ROADMAP.md](ROADMAP.md).
+Phases 1–3 are done: correctness and foundation, tested attacks and
+defenses, and modern algorithms with subgroup fairness. The OULAD loader is
+ready, but its results wait on downloading the dataset. Next is a networked
+deployment with secure aggregation over the wire. See [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -235,6 +278,12 @@ See [ROADMAP.md](ROADMAP.md).
 - Balle et al. (2020). Hypothesis Testing Interpretations and Rényi Differential Privacy.
 - Bonawitz et al. (2017). Practical Secure Aggregation for Privacy-Preserving Machine Learning.
 - Li et al. (2020). Federated Optimization in Heterogeneous Networks. *(FedProx)*
+- Karimireddy et al. (2020). SCAFFOLD: Stochastic Controlled Averaging for Federated Learning.
+- Reddi et al. (2021). Adaptive Federated Optimization. *(FedAdam, FedYogi, FedAvgM)*
+- Li, Sanjabi, Beirami & Smith (2020). Fair Resource Allocation in Federated Learning. *(q-FFL)*
+- Li, Hu, Beirami & Smith (2021). Ditto: Fair and Robust Federated Learning Through Personalization.
+- Hardt, Price & Srebro (2016). Equality of Opportunity in Supervised Learning.
+- Kuzilek, Hlosta & Zdrahal (2017). Open University Learning Analytics Dataset. *Scientific Data* 4.
 - Alistarh et al. (2017). QSGD: Communication-Efficient SGD via Gradient Quantization and Encoding.
 - Blanchard et al. (2017). Machine Learning with Adversaries: Byzantine Tolerant Gradient Descent. *(Krum)*
 - Yin et al. (2018). Byzantine-Robust Distributed Learning: Towards Optimal Statistical Rates.

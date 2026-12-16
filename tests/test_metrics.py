@@ -75,6 +75,8 @@ def test_fairness_and_subgroups(rng):
     gaps = subgroup_gaps(yy, pp, {"group": g}, 0.5)["group"]
     assert gaps["equal_opportunity_gap"] == pytest.approx(1.0)
     assert gaps["fpr_gap"] == pytest.approx(0.0)
+    # group 0 is calibrated in the large; group 1 under-predicts risk by 0.533
+    assert gaps["calibration_gap"] == pytest.approx(0.8 / 1.5)
 
 
 def test_mean_ci():

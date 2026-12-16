@@ -5,6 +5,10 @@ A school receives the global parameters, trains locally, and returns only the
 
 * FedAvg   – plain (mini-batch or full-batch) gradient descent
 * FedProx  – adds (μ/2)·||θ − θ_global||² to curb client drift (Li et al., 2020)
+* SCAFFOLD – corrects every local gradient by (c − c_i), the gap between the
+             server's and this school's control variates (Karimireddy et al., 2020)
+* Ditto    – the same proximal term, anchored at the global model while a
+             school trains its own personal model (Li et al., 2021)
 * DP-SGD   – per-example clipping + Gaussian noise for *student-level* DP
              (Abadi et al., 2016); see ``fedpriv.privacy.dpsgd``
 """
@@ -37,13 +41,22 @@ class LocalTrainConfig:
 
 
 def local_update(model: Model, theta_global: np.ndarray, x: np.ndarray, y: np.ndarray,
-                 cfg: LocalTrainConfig, rng: np.random.Generator) -> np.ndarray:
-    """Run local training from ``theta_global`` and return the update Δ."""
+                 cfg: LocalTrainConfig, rng: np.random.Generator,
+                 correction: np.ndarray | None = None,
+                 anchor: np.ndarray | None = None) -> np.ndarray:
+    """Run local training from ``theta_global`` and return the update Δ.
+
+    ``correction`` is SCAFFOLD's (c − c_i), added to every gradient.
+    ``anchor`` moves the proximal centre away from the starting point (Ditto).
+    """
     if cfg.dp_sgd.enabled:
+        if correction is not None or anchor is not None:
+            raise ValueError("DP-SGD does not support SCAFFOLD or Ditto here.")
         from fedpriv.privacy.dpsgd import dp_sgd_update
 
         return dp_sgd_update(model, theta_global, x, y, cfg, rng)
 
+    centre = theta_global if anchor is None else anchor
     theta = theta_global.copy()
     n = len(y)
     for _ in range(cfg.steps):
@@ -53,6 +66,8 @@ def local_update(model: Model, theta_global: np.ndarray, x: np.ndarray, y: np.nd
         else:
             g = model.grad(theta, x, y, cfg.l2)
         if cfg.fedprox_mu > 0.0:
-            g = g + cfg.fedprox_mu * (theta - theta_global)
+            g = g + cfg.fedprox_mu * (theta - centre)
+        if correction is not None:
+            g = g + correction
         theta -= cfg.lr * g
     return theta - theta_global

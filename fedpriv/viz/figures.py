@@ -290,8 +290,66 @@ def fig_lira(results: dict, out: Path) -> None:
     _save(fig, out / "lira_roc.png")
 
 
+def fig_heterogeneity(results: dict, out: Path) -> None:
+    het = results.get("heterogeneity")
+    if not het:
+        return
+    shifts = np.array(het["concept_shift"], dtype=float)
+    algos = list(het["algorithms"].items())
+    fig, ax = plt.subplots(figsize=(7.5, 4.4))
+    width = 0.06 * (shifts.max() - shifts.min() if len(shifts) > 1 else 1.0)
+    ends = []
+    for i, (name, row) in enumerate(algos):
+        x = shifts + (i - (len(algos) - 1) / 2) * width / 2
+        y = 1e3 * np.array(row["excess_loss"])
+        ci = 1e3 * np.array(row.get("excess_loss_ci", np.zeros_like(y)))
+        ax.errorbar(x, y, yerr=ci, color=SERIES[i % len(SERIES)], marker="o", ms=5,
+                    capsize=2, elinewidth=1, label=name)
+        ends.append((x[-1], y[-1], name))
+    ax.set_ylim(bottom=-0.5)
+    lo, hi = ax.get_ylim()
+    for (x_end, y_end, name), ly in zip(ends, _spread([e[1] for e in ends], 0.055 * (hi - lo))):
+        ax.annotate(name, xy=(x_end, y_end), xytext=(shifts.max() + 2.2 * width, ly),
+                    textcoords="data", va="center", color=TEXT, fontsize=9)
+    ax.set_xlim(shifts.min() - 2 * width, shifts.max() + 9 * width)
+    ax.set_xticks(shifts)
+    ax.set_xlabel("concept shift between schools (std of per-school coefficient noise)")
+    ax.set_ylabel("excess training loss  (×10⁻³)")
+    ax.set_title("Client drift: distance from the pooled optimum (95% CI over seeds)")
+    _save(fig, out / "heterogeneity.png")
+
+
+def fig_fairness_dp(results: dict, out: Path) -> None:
+    sweep = results.get("dp_fedavg_sweep")
+    base = results.get("fedavg", {})
+    if not sweep or not sweep[0].get("subgroups") or not base.get("subgroups"):
+        return
+    sweep = sorted(sweep, key=lambda e: -e["privacy"]["epsilon"])
+    entries = [("no DP", base)] + [(f"ε={e['privacy']['epsilon']:.3g}", e) for e in sweep]
+    attrs = list(base["subgroups"])
+    names = {"gender": "Gender", "low_income": "Low income", "disability": "Disability"}
+    fig, axes = plt.subplots(1, len(attrs), figsize=(9.5, 3.6), sharey=True)
+    axes = np.atleast_1d(axes)
+    x = np.arange(len(entries))
+    for ax, attr in zip(axes, attrs):
+        y = [e["subgroups"][attr]["equal_opportunity_gap"] for _, e in entries]
+        ci = [(e.get("subgroups_ci") or {}).get(attr, {}).get("equal_opportunity_gap", 0.0)
+              for _, e in entries]
+        colors = [TEXT_2] + [SERIES[0]] * (len(entries) - 1)
+        for xi, yi, ci_i, c in zip(x, y, ci, colors):
+            ax.errorbar(xi, yi, yerr=ci_i, color=c, marker="o", ms=6, capsize=3, elinewidth=1.2)
+        ax.axhline(0, color=GRID, lw=1)
+        ax.set_xticks(x, [lbl for lbl, _ in entries], rotation=45, ha="right", fontsize=8)
+        ax.set_title(names.get(attr, attr), fontsize=10)
+    axes[0].set_ylabel("equal-opportunity gap |ΔTPR|")
+    fig.suptitle("Subgroup gaps under school-level DP (95% CI over seeds)", x=0.02, ha="left",
+                 fontweight="bold", fontsize=11)
+    _save(fig, out / "fairness_under_dp.png")
+
+
 FIGURES = [fig_privacy_utility, fig_convergence, fig_school_fairness, fig_leakage,
-           fig_compression, fig_robustness, fig_privacy_audit, fig_lira]
+           fig_compression, fig_robustness, fig_privacy_audit, fig_lira, fig_heterogeneity,
+           fig_fairness_dp]
 
 
 def generate_all(results: dict, out_dir: Path) -> None:

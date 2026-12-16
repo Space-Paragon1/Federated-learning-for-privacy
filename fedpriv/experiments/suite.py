@@ -63,9 +63,18 @@ def _mia(model, theta, ds: FederatedDataset, seed: int) -> dict:
     return loss_threshold_attack(model, theta, x_in, y_in, x_out, y_out, rng).to_dict()
 
 
+def _aggregate_subgroups(tables: list[dict]) -> tuple[dict, dict]:
+    tables = [t or {} for t in tables]
+    means, cis = {}, {}
+    for attr in tables[0]:
+        means[attr], cis[attr] = summarize_dicts([t[attr] for t in tables if attr in t])
+    return means, cis
+
+
 def _aggregate_runs(runs: list[dict]) -> dict:
     finals = [r["final"] for r in runs]
     means, cis = summarize_dicts(finals)
+    sub_means, sub_cis = _aggregate_subgroups([r.get("subgroups") for r in runs])
     out = {
         "config": runs[0]["config"],
         "n_seeds": len(runs),
@@ -76,8 +85,14 @@ def _aggregate_runs(runs: list[dict]) -> dict:
         "system": {**runs[0]["system"],
                    **summarize_dicts([{k: v for k, v in r["system"].items()
                                        if not isinstance(v, list)} for r in runs])[0]},
-        "subgroups": runs[0].get("subgroups", {}),
+        "subgroups": sub_means,
+        "subgroups_ci": sub_cis,
     }
+    if all("personalized" in r for r in runs):
+        out["personalized"], out["personalized_ci"] = summarize_dicts(
+            [r["personalized"] for r in runs])
+        out["personalized"]["subgroups"], _ = _aggregate_subgroups(
+            [r["personalized"].get("subgroups") for r in runs])
     if all("mia" in r for r in runs):
         out["mia"], out["mia_ci"] = summarize_dicts([r["mia"] for r in runs])
     return out
@@ -204,7 +219,8 @@ def exp_byzantine(ctx: Context) -> None:
         attacks = ["none", "sign_flip", "gaussian", "scaling", "label_flip", "alie", "ipm"]
         aggs = ["fedavg", "coord_median", "trimmed_mean", "krum", "multi_krum", "norm_bounded"]
     frac = 0.2
-    expected_bad = max(1, int(round(frac * 0.5 * 20)))
+    n_clients = len(ctx.dataset(ctx.seeds[0]).client_ids)
+    expected_bad = max(1, int(round(frac * 0.5 * n_clients)))
     kwargs = {"krum": {"n_byzantine": expected_bad}, "multi_krum": {"n_byzantine": expected_bad},
               "trimmed_mean": {"trim_frac": frac}}
     auroc, ci, worst = {}, {}, {}
@@ -223,8 +239,8 @@ def exp_byzantine(ctx: Context) -> None:
         print(f"  {attack:11s} {row}")
     ctx.results["byzantine_matrix"] = {
         "attacks": attacks, "aggregators": aggs, "auroc": auroc, "auroc_ci": ci,
-        "worst_f1": worst, "frac_malicious": frac, "n_clients": 20,
-        "n_malicious": int(round(frac * 20)),
+        "worst_f1": worst, "frac_malicious": frac, "n_clients": n_clients,
+        "n_malicious": int(round(frac * n_clients)),
     }
 
 
@@ -284,6 +300,80 @@ def exp_privacy_audit(ctx: Context) -> None:
     ctx.results["privacy_audit"] = {"rows": rows, "n_canaries": m, "rounds": ctx.rounds}
 
 
+def exp_heterogeneity(ctx: Context) -> None:
+    """Client drift: excess training loss over the pooled optimum as schools diverge."""
+    from fedpriv.data.dataset import dataset_from_frame
+    from fedpriv.data.synthetic import SyntheticConfig, generate
+    from fedpriv.models import build_model
+
+    shifts = [0.0, 2.0] if ctx.quick else [0.0, 0.5, 1.0, 1.5, 2.0]
+    algos = {
+        "FedAvg": {},
+        "FedProx (μ = 0.1)": {"local__fedprox_mu": 0.1},
+        "SCAFFOLD": {"algorithm": "scaffold"},
+        "FedAdam": {"server_opt": "adam", "server_lr": 0.1},
+        "FedYogi": {"server_opt": "yogi", "server_lr": 0.1},
+        "FedAvgM": {"server_opt": "avgm", "server_lr": 0.7, "server_opt_kwargs": {"beta1": 0.3}},
+    }
+    table: dict[str, dict] = {a: {"excess_loss": [], "excess_loss_ci": [], "auroc": [],
+                                  "auroc_ci": []} for a in algos}
+    for shift in shifts:
+        datasets = {s: dataset_from_frame(generate(SyntheticConfig(concept_shift=shift,
+                                                                   seed=100 + s)), seed=s)
+                    for s in ctx.seeds}
+        model = build_model("logreg", datasets[ctx.seeds[0]].n_features)
+        optimum = {}
+        for s, ds in datasets.items():
+            x, y = ds.pooled("train")
+            th = np.zeros(model.n_params)
+            for _ in range(4000):
+                th -= 0.5 * model.grad(th, x, y, 1e-3)
+            optimum[s] = model.loss(th, x, y, 1e-3)
+        line = []
+        for name, overrides in algos.items():
+            excess, aurocs = [], []
+            for s, ds in datasets.items():
+                res = run_federated(ds, ctx.config(s, eval_every=ctx.rounds, **overrides),
+                                    model=model)
+                x, y = ds.pooled("train")
+                excess.append(model.loss(res.theta, x, y, 1e-3) - optimum[s])
+                aurocs.append(res.final["auroc"])
+            for key, vals in (("excess_loss", excess), ("auroc", aurocs)):
+                m, c = mean_ci(vals)
+                table[name][key].append(m)
+                table[name][f"{key}_ci"].append(c)
+            line.append(f"{name.split(' ')[0]} {np.mean(excess) * 1e3:6.2f}")
+        print(f"  concept shift {shift:.1f}  excess loss ×1e-3:  " + "  ".join(line))
+    ctx.results["heterogeneity"] = {"concept_shift": shifts, "algorithms": table}
+
+
+def exp_fairness(ctx: Context) -> None:
+    """Per-school and per-subgroup fairness: FedAvg vs q-FFL vs Ditto vs DP."""
+    settings = {
+        "FedAvg": {},
+        "q-FFL (q = 1)": {"aggregator": "qffl", "aggregator_kwargs": {"q": 1.0}},
+        "q-FFL (q = 5)": {"aggregator": "qffl", "aggregator_kwargs": {"q": 5.0}},
+        "Ditto (λ = 0.1)": {"personalization": "ditto", "ditto_lambda": 0.1},
+        "DP-FedAvg (ε = 4)": {"dp__enabled": True, "dp__target_epsilon": 4.0},
+    }
+    rows = []
+    for label, overrides in settings.items():
+        res = run_seeds(ctx, lambda s, o=overrides: ctx.config(s, eval_every=ctx.rounds, **o))
+        personal = "personalized" in res
+        src, src_ci = (res["personalized"], res["personalized_ci"]) if personal \
+            else (res["final"], res["final_ci"])
+        subgroups = res["personalized"]["subgroups"] if personal else res["subgroups"]
+        row = {"label": label,
+               **{k: src[k] for k in ("auroc", "f1", "worst_f1", "mean_f1", "std_f1")},
+               **{f"{k}_ci": src_ci.get(k, 0.0) for k in ("auroc", "worst_f1", "std_f1")},
+               "eo_gap": {a: v["equal_opportunity_gap"] for a, v in subgroups.items()}}
+        rows.append(row)
+        gaps = "  ".join(f"{a} {g:.3f}" for a, g in row["eo_gap"].items())
+        print(f"  {label:18s} AUROC {row['auroc']:.3f}  worst-school F1 {row['worst_f1']:.3f}"
+              f"  school F1 std {row['std_f1']:.3f}   EO gap: {gaps}")
+    ctx.results["fairness"] = {"rows": rows}
+
+
 def exp_personalization(ctx: Context) -> None:
     runs = ctx.results.get("_fedavg_runs")
     if not runs:
@@ -321,6 +411,9 @@ EXPERIMENTS: dict[str, tuple[str, Callable[[Context], None]]] = {
                   exp_byzantine),
     "lira": ("LiRA membership inference on the federated model", exp_lira),
     "privacy_audit": ("Canary audit of DP-FedAvg (one training run)", exp_privacy_audit),
+    "heterogeneity": ("Client drift vs concept shift (FedAvg, FedProx, SCAFFOLD, server "
+                      "optimizers)", exp_heterogeneity),
+    "fairness": ("Fairness across schools and student subgroups", exp_fairness),
 }
 
 
