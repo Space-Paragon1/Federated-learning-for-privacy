@@ -59,7 +59,9 @@ drift entirely, but neither adaptive server optimizers nor q-FFL help the
 weakest schools. DP does not detectably widen subgroup equal-opportunity
 gaps. Secure aggregation runs over HTTP with encrypted share relay and
 dropout recovery, and the networked system reproduces the simulator to
-10<sup>&minus;9</sup>.</p>
+10<sup>&minus;9</sup>. On real data (OULAD, 27,538 students in 22 course
+presentations) federation stays nearly free, DP costs more, and every
+protection result carries over.</p>
 </div>
 
 <h2>1&nbsp;&nbsp;Setting</h2>
@@ -229,7 +231,44 @@ every gap stays within the no-DP 95% interval at every &epsilon; from 16 to
 students, so the supported conclusion is <i>no detectable widening</i>, not
 <i>no effect</i>.</p>
 
-<h2>6&nbsp;&nbsp;A networked system</h2>
+<h2>6&nbsp;&nbsp;Real data: OULAD</h2>
+<p>The Open University Learning Analytics Dataset (Kuzilek et al. 2017) has
+32,593 students in 22 course presentations; each presentation is a client.
+The task is the same 28-day early warning (will the student withdraw or
+fail?), using only clicks, assessments and registration known by day 28.
+Students who had already left are dropped, leaving 27,538, with 348&ndash;2,021
+per presentation and 44% at risk. The protocol is unchanged: 5 seeds, 30
+rounds, 11 of 22 clients per round.</p>
+<table>
+  <thead><tr><th>Setting</th><th>AUROC</th><th>F1</th><th>Worst-client F1</th><th>&sigma;</th></tr></thead>
+  <tbody>
+    <tr><td>Centralized (pooled)</td><td>0.718 &plusmn; 0.006</td><td>0.656 &plusmn; 0.005</td><td>&mdash;</td><td>&mdash;</td></tr>
+    <tr><td>FedAvg</td><td>0.715 &plusmn; 0.008</td><td>0.651 &plusmn; 0.004</td><td>0.406 &plusmn; 0.074</td><td>&mdash;</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 16</td><td>0.706 &plusmn; 0.007</td><td>0.646 &plusmn; 0.005</td><td>0.392 &plusmn; 0.057</td><td>1.24</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 8</td><td>0.692 &plusmn; 0.013</td><td>0.637 &plusmn; 0.008</td><td>0.406 &plusmn; 0.036</td><td>1.97</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 4</td><td>0.651 &plusmn; 0.043</td><td>0.621 &plusmn; 0.019</td><td>0.387 &plusmn; 0.026</td><td>3.38</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 2</td><td>0.576 &plusmn; 0.114</td><td>0.611 &plusmn; 0.023</td><td>0.392 &plusmn; 0.026</td><td>6.08</td></tr>
+    <tr><td>DP-FedAvg, &epsilon; = 1</td><td>0.548 &plusmn; 0.154</td><td>0.573 &plusmn; 0.067</td><td>0.350 &plusmn; 0.071</td><td>11.27</td></tr>
+    <tr><td>Ditto (&lambda; = 0.1), personal models</td><td>0.770</td><td>0.674</td><td>0.390</td><td>&mdash;</td></tr>
+  </tbody>
+</table>
+<div class="tcap">Table 4. OULAD test metrics, client-level &epsilon; at &delta; = 10<sup>&minus;5</sup>, <i>q</i> = 0.5, 30 rounds.</div>
+<p>Federation is still nearly free (0.715 against 0.718), but the real task
+is harder, and DP costs more: 0.064 AUROC at &epsilon; = 4, and close to
+chance at &epsilon; &le; 2 with seed-to-seed swings of &plusmn;0.11&ndash;0.15.
+The noise multipliers equal the synthetic run's, so the weaker signal is
+what gives way. F1 hides this: with 44% at risk, flagging everyone already
+scores F1 &asymp; 0.61. Personalization matters more on real data. Ditto
+lifts AUROC by 0.055, against 0.022 on synthetic schools, though again not
+for the worst client. The protection results carry over. Model replacement
+drops FedAvg to 0.356 AUROC, while every robust aggregator stays at
+0.710&ndash;0.717. LiRA stays at chance (TPR at 1% FPR &le; 0.025). The
+audit's lower bound stays at or below 1.99. At &epsilon; = 1, the audit's
+point estimate (1.15) is 0.6 standard errors above the accountant's 1.00:
+sampling noise, and a sign that the accounting is close to tight at small
+&epsilon;.</p>
+
+<h2>7&nbsp;&nbsp;A networked system</h2>
 <p>The coordinator and the schools run as separate processes and talk JSON over
 HTTP:</p>
 <ul>
@@ -261,14 +300,16 @@ schools and 9 parameters, a round moves about 7.4 KB, against 288 B without
 secure aggregation. Keys and shares grow as <i>O</i>(<i>n</i><sup>2</sup>)
 but do not depend on model size, and masked inputs cost the same 8 bytes per
 parameter as plain ones, so for real models the overhead is small. A Docker
-Compose file defines the same deployment with one container per school, each
-mounting only its own CSV.</p>
+Compose file runs the same deployment with one container per school, each
+mounting only its own CSV. In a 30-round run with secure aggregation and one
+school that always misses the deadline, every one of the 23 rounds that
+picked it recovered from the other schools' shares, and the model reached
+test AUROC 0.798.</p>
 
-<h2>7&nbsp;&nbsp;Limitations</h2>
-<p>All headline results are on synthetic data. A loader for the Open
-University Learning Analytics Dataset (32,593 students, 22 course
-presentations as clients, a leakage-safe 28-day cutoff) is included, but
-not yet evaluated. Secure aggregation is the honest-but-curious variant:
+<h2>8&nbsp;&nbsp;Limitations</h2>
+<p>The headline results are on synthetic data. OULAD confirms the
+qualitative picture, but it is one dataset from one university, with course
+presentations standing in for schools. Secure aggregation is the honest-but-curious variant:
 public keys are relayed without signatures, so an actively malicious
 coordinator could substitute them. The Byzantine evaluation uses a convex
 model and a fixed set of attacks. Twenty schools is small for DP, and

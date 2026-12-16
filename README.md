@@ -10,12 +10,15 @@ protects against: differential privacy with exact accounting, cryptographic
 secure aggregation, robust aggregation under malicious schools, and the
 attacks (update inversion, membership inference) that motivate all of it.
 
-> All data is synthetic. No real student records are used or distributed.
+> The headline results use synthetic schools. The same suite also runs on
+> the public [OULAD](#on-real-data-oulad) dataset of 32,593 Open University
+> students. No student records are stored in this repository.
 
-**Read more:** [technical report (PDF)](docs/report/fedpriv-report.pdf) ·
+**[Interactive dashboard](https://space-paragon1.github.io/Federated-learning-for-privacy/)**
+with a privacy-budget explorer ·
+[technical report (PDF)](docs/report/fedpriv-report.pdf) ·
 [threat model](docs/THREAT_MODEL.md) · [model card](docs/MODEL_CARD.md) ·
-[datasheet](docs/DATASHEET.md) · interactive dashboard with a privacy-budget
-explorer in [`docs/index.html`](docs/index.html)
+[datasheet](docs/DATASHEET.md)
 
 ---
 
@@ -166,6 +169,76 @@ test students), so the honest statement is "no detectable effect", not
 
 ![Subgroup gaps under DP](docs/results/figures/fairness_under_dp.png)
 
+### On real data: OULAD
+
+The Open University Learning Analytics Dataset (Kuzilek et al. 2017,
+CC BY 4.0) has 32,593 students in 22 course presentations. Each presentation
+is a client, with its own cohort, course design and assessment schedule.
+The task is the same early warning, made 28 days into the course: will the
+student withdraw or fail? It uses only clicks, assessments and registration
+known by that day. Students who had already left are dropped, which leaves
+27,538 students, 348–2,021 per presentation, 44% of them at risk. Same
+protocol: 5 seeds, 30 rounds, 11 of 22 clients per round. A "school" below
+is a course presentation.
+
+<!-- table:oulad_headline -->
+
+| Setting | Test AUROC | F1 | Worst-school F1 |
+| --- | --- | --- | --- |
+| Centralized (pooled data, no privacy) | 0.718 ± 0.006 | 0.656 ± 0.005 | — |
+| FedAvg | 0.715 ± 0.008 | 0.651 ± 0.004 | 0.406 ± 0.074 |
+| DP-FedAvg, ε = 16 | 0.706 ± 0.007 | 0.646 ± 0.005 | 0.392 ± 0.057 |
+| DP-FedAvg, ε = 8 | 0.692 ± 0.013 | 0.637 ± 0.008 | 0.406 ± 0.036 |
+| DP-FedAvg, ε = 4 | 0.651 ± 0.043 | 0.621 ± 0.019 | 0.387 ± 0.026 |
+| DP-FedAvg, ε = 2 | 0.576 ± 0.114 | 0.611 ± 0.023 | 0.392 ± 0.026 |
+| DP-FedAvg, ε = 1 | 0.548 ± 0.154 | 0.573 ± 0.067 | 0.350 ± 0.071 |
+
+<!-- /table:oulad_headline -->
+
+![Privacy vs utility on OULAD](docs/results/oulad/figures/privacy_utility.png)
+
+What carries over from the synthetic results, and what does not:
+
+- **Federation is still nearly free:** 0.715 against 0.718 for pooled
+  data. The real task is harder (0.72 against 0.79): a month of clicks and
+  first assessments says less than the synthetic features.
+- **DP costs more:** ε = 8 costs 0.023 AUROC and ε = 4 costs 0.064. At
+  ε ≤ 2 the model is close to chance, and seeds disagree by ±0.11–0.15.
+  The noise is the same as in the synthetic run, since q and the number of
+  rounds are the same; the weaker signal is drowned sooner. F1 hides this:
+  with 44% of students at risk, flagging everyone already scores F1 ≈ 0.61.
+- **Personalization pays off more:** Ditto lifts AUROC from 0.715 to 0.770,
+  against +0.022 on synthetic data, because presentations differ more than
+  the synthetic schools. It still does not help the worst presentation.
+- **Attacks and audit hold:** model replacement by 4 malicious
+  presentations drops FedAvg to 0.356, while every robust aggregator stays
+  at 0.710–0.717. LiRA stays at chance (attack AUC 0.47–0.52, TPR at 1% FPR
+  ≤ 0.025). The audit's 95% lower bound stays at or below 1.99 for every
+  budget. At ε = 1 its point estimate (1.15) is 0.6 standard errors above
+  the accountant's 1.00. That is sampling noise, and it shows the
+  accounting is close to tight at small ε.
+
+<!-- table:oulad_fairness -->
+
+| Setting | AUROC | Worst-school F1 | School F1 std | EO gap: gender / low income / disability |
+| --- | --- | --- | --- | --- |
+| FedAvg | 0.715 | 0.406 | 0.099 | 0.054 / 0.023 / 0.021 |
+| q-FFL (q = 1) | 0.716 | 0.402 | 0.096 | 0.055 / 0.020 / 0.017 |
+| q-FFL (q = 5) | 0.715 | 0.408 | 0.093 | 0.066 / 0.027 / 0.028 |
+| Ditto (λ = 0.1) | 0.770 | 0.390 | 0.097 | 0.022 / 0.030 / 0.019 |
+| DP-FedAvg (ε = 4) | 0.651 | 0.387 | 0.089 | 0.027 / 0.017 / 0.016 |
+
+<!-- /table:oulad_fairness -->
+
+Results: [`docs/results/oulad/`](docs/results/oulad/). To reproduce,
+download OULAD from the [UCI repository](https://archive.ics.uci.edu/dataset/349), then:
+
+```bash
+fedpriv oulad --raw-dir path/to/unzipped --out-dir data/oulad
+fedpriv experiment --data data/oulad/students.csv --out-dir results/oulad \
+  --only centralized fedavg dp_sweep fairness byzantine lira privacy_audit
+```
+
 ---
 
 ## What is implemented
@@ -180,9 +253,9 @@ test students), so the honest statement is "no detectable effect", not
 | **Attacks and auditing** | LiRA (Carlini et al. 2022) and loss-threshold membership inference reporting TPR at low FPR; analytic update inversion against real multi-step updates; one-run canary audit of DP-FedAvg with a rigorous ε lower bound (Steinke et al. 2023) and estimate (Andrew et al. 2024) |
 | **Evaluation** | AUROC, AUPRC, Brier, ECE; F1 at a federated validation threshold; per-school fairness; subgroup gaps (equal opportunity, FPR, calibration) by gender, income and disability |
 | **Communication** | QSGD stochastic quantization with exact wire-size accounting |
-| **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; an OULAD loader (32,593 real students, course presentations as clients) with a leakage-safe early-warning cutoff; federated standardization from per-school sufficient statistics |
+| **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; an OULAD loader (32,593 real students, course presentations as clients) with a leakage-safe early-warning cutoff, evaluated end to end; federated standardization from per-school sufficient statistics |
 | **Deployment** | HTTP coordinator and school client processes: registration, long-polled round tasks, round deadlines with straggler dropout, idempotent retries, secure aggregation over the wire with encrypted share relay and dropout recovery, JSON-lines round logs, evaluation from confusion counts and score histograms only. Same parameters as the simulator to 1e-9. Docker Compose with one container per school |
-| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 150+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
+| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 160+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
 
 ---
 
@@ -227,7 +300,7 @@ fedpriv serve --clients 20 --rounds 30 --port 8000         # on the server
 fedpriv school --server http://server:8000 --data school_03.csv   # at each school
 make docker-demo                                          # same, in Docker Compose
 
-# Real data: OULAD (download it yourself, see fedpriv/data/oulad.py)
+# Real data: OULAD (download it from UCI, see fedpriv/data/oulad.py)
 fedpriv oulad --raw-dir ~/Downloads/OULAD --out-dir data/oulad
 fedpriv train --data data/oulad/students.csv
 
@@ -308,9 +381,17 @@ enough shares to strip the masks. A school that stalls after sharing its keys
 is recovered from the others' shares; the coordinator only ever holds masked
 vectors and their sum. Schools refuse to unmask if the coordinator claims
 fewer than t survivors or names a school that never shared keys, so it cannot
-trick them into exposing one update. Aggregation, DP noise and accounting are the simulator's own functions:
-on the same data with full participation the networked run reaches the
-simulator's parameters to within 1e-9 (`tests/test_net.py`).
+trick them into exposing one update. Aggregation, DP noise and accounting
+are the simulator's own functions: on the same data with full participation
+the networked run reaches the simulator's parameters to within 1e-9
+(`tests/test_net.py`).
+
+`make docker-demo` runs the same system as nine containers: a coordinator
+and eight schools, each mounting only its own CSV, with secure aggregation on
+and school 7 sleeping past every deadline. In the run checked for this
+README it finished 30 rounds at test AUROC 0.798. School 7 was picked and
+dropped in 23 of them, and every one of those rounds recovered its masks
+from the other schools' shares; none aborted.
 
 ---
 
@@ -332,7 +413,7 @@ configs/                        # example run configs
 deploy/                         # Docker Compose: one coordinator, eight school containers
 docs/results/                   # committed reference run (JSON + figures)
 docs/report/                    # technical report (HTML source + PDF)
-docs/index.html                 # static dashboard with the privacy-budget explorer
+docs/index.html                 # dashboard with the privacy-budget explorer (GitHub Pages)
 tests/                          # unit, property-based and end-to-end tests
 ```
 
@@ -348,8 +429,8 @@ All five phases are done:
 5. generated result tables, a technical report, and the threat model, model
    card and datasheet.
 
-Two items remain open: OULAD results, which wait on downloading the dataset,
-and hosting the dashboard on GitHub Pages. See [ROADMAP.md](ROADMAP.md).
+Every roadmap item is done, including results on real data (OULAD), a
+hosted dashboard and a verified Docker deployment. See [ROADMAP.md](ROADMAP.md).
 
 ---
 

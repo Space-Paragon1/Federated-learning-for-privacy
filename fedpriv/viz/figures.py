@@ -92,10 +92,20 @@ def fig_privacy_utility(results: dict, out: Path) -> None:
                         label=f"95% CI over {sweep[0].get('n_seeds', '?')} seeds")
         ax.plot(eps[order], y, color=SERIES[0], marker="o", label="DP-FedAvg (school-level DP)")
         if "fedavg" in results:
-            _ref_line(ax, results["fedavg"]["final"][key], "FedAvg, no DP")
+            ref = results["fedavg"]["final"][key]
+            # label the line at whichever end the curve is farther from it, so the
+            # text never sits on a data point (the AUROC panel's left end is taken)
+            left = key != "auroc" and abs(y[0] - ref) > abs(y[-1] - ref)
+            _ref_line(ax, ref, "FedAvg, no DP", left=left)
         if key == "auroc" and "centralized" in results:
             _ref_line(ax, results["centralized"]["final"]["auroc"], "Centralized (pooled data)",
                       SERIES[1], left=True)
+        refs = [results["fedavg"]["final"][key]] if "fedavg" in results else []
+        if key == "auroc" and "centralized" in results:
+            refs.append(results["centralized"]["final"]["auroc"])
+        lo_y, hi_y = ax.get_ylim()
+        if refs:   # room above the reference lines for their labels, below the title
+            ax.set_ylim(lo_y, max(hi_y, max(refs) + 0.1 * (hi_y - lo_y)))
         _plain_log_x(ax, np.round(eps[order], 1))
         ax.set_xlabel("privacy budget ε (log scale, δ = 1e-5)")
         ax.set_title(label)

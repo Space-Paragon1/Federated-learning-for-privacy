@@ -54,7 +54,7 @@ Goal: every number in the README is defensible.
 
 ## Phase 3: Real data, stronger models, modern algorithms
 
-- [ ] **Real dataset:** OULAD (Open University Learning Analytics, 32,593 students, CC-BY 4.0), using course presentations as natural clients. Optionally UCI Student Performance (2 schools). *The loader and early-warning feature pipeline are done (`fedpriv oulad`); results wait on downloading the dataset.*
+- [x] **Real dataset:** OULAD (Open University Learning Analytics, 32,593 students, CC-BY 4.0), using course presentations as natural clients. *(22 presentations, 27,538 students after the day-28 cutoff; results in `docs/results/oulad/`. UCI Student Performance was not added: two schools are too few for federated results.)*
 - [x] **Synthetic generator v2** with tunable heterogeneity: Dirichlet label skew, quantity skew, covariate and concept shift, plus a nonlinear signal.
 - [x] **Model abstraction:** logistic regression and an MLP behind one interface (flat parameter vectors, per-example gradients).
 - [x] **Modern FL algorithms:** FedAvgM, FedAdam and FedYogi server optimizers (Reddi et al. 2021), SCAFFOLD, Ditto personalization, q-FFL fair aggregation.
@@ -69,7 +69,7 @@ Goal: every number in the README is defensible.
 ## Phase 5: Presentation
 
 - [x] Benchmark tables generated into the README from results, plus a headline figure. *(A test fails if the README drifts from the results.)*
-- [ ] Hosted interactive dashboard (GitHub Pages) with a privacy-budget explorer. *(Built: `docs/index.html`; hosting waits on enabling Pages.)*
+- [x] Hosted interactive dashboard (GitHub Pages) with a privacy-budget explorer. *(https://space-paragon1.github.io/Federated-learning-for-privacy/)*
 - [x] Short technical report (paper-style PDF), threat model, model card and datasheet.
 - [x] Resume bullets backed by the measured numbers.
 

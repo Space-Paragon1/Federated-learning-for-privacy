@@ -3,7 +3,9 @@
     python -m fedpriv.viz.tables docs/results/experiment_results.json README.md
 
 Each table lives between ``<!-- table:NAME -->`` and ``<!-- /table:NAME -->``
-markers. Only those blocks are rewritten, so the prose around them stays
+markers. ``NAME`` is a table from ``TABLES``, or ``SOURCE_NAME`` for a
+second results set: ``oulad_headline`` renders the headline table from
+``docs/results/oulad/experiment_results.json``. Only those blocks are rewritten, so the prose around them stays
 hand-written while every number comes from the results file. A test fails
 if the README and the committed results disagree.
 """
@@ -97,22 +99,41 @@ TABLES: dict[str, Callable[[dict], str]] = {
 }
 
 
-def render(results: dict, text: str) -> str:
-    """Rewrite every marked table block in ``text`` from ``results``."""
+def render(results: dict, text: str, sources: dict[str, dict] | None = None) -> str:
+    """Rewrite every marked table block in ``text``.
+
+    ``sources`` maps a prefix to another results set, so ``oulad_fairness``
+    is the fairness table of ``sources["oulad"]``.
+    """
+    sources = sources or {}
+
     def sub(m: re.Match) -> str:
         name = m.group(1)
-        if name not in TABLES:
+        prefix, _, table = name.partition("_")
+        if prefix in sources and table in TABLES:
+            body = TABLES[table](sources[prefix])
+        elif name in TABLES:
+            body = TABLES[name](results)
+        else:
             raise KeyError(f"unknown table '{name}'")
-        return f"<!-- table:{name} -->\n\n{TABLES[name](results)}\n\n<!-- /table:{name} -->"
+        return f"<!-- table:{name} -->\n\n{body}\n\n<!-- /table:{name} -->"
 
     return re.sub(r"<!-- table:(\w+) -->.*?<!-- /table:\1 -->", sub, text, flags=re.S)
+
+
+def load_sources(results_path: Path) -> dict[str, dict]:
+    """Every ``<dir>/experiment_results.json`` beside the main results, by ``<dir>``."""
+    return {d.name: json.loads((d / "experiment_results.json").read_text())
+            for d in sorted(results_path.parent.iterdir())
+            if (d / "experiment_results.json").is_file()}
 
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     results_path = Path(argv[0] if argv else "docs/results/experiment_results.json")
     readme = Path(argv[1] if len(argv) > 1 else "README.md")
-    new = render(json.loads(results_path.read_text()), readme.read_text())
+    new = render(json.loads(results_path.read_text()), readme.read_text(),
+                 load_sources(results_path))
     readme.write_text(new)
     print(f"updated tables in {readme}")
 

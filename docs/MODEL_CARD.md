@@ -81,6 +81,14 @@ causes no detectable widening at this sample size.
 (TPR at 1% FPR ≤ 0.013). The canary audit's 95% lower bound on ε is below the
 accountant's ε at every budget tested.
 
+**On real data (OULAD, 22 course presentations, 27,538 students).** The task
+is harder: FedAvg reaches AUROC 0.715 ± 0.008, against 0.718 for pooled
+data. DP costs more than on synthetic data: 0.692 at ε = 8, 0.651 at ε = 4,
+and close to chance at ε ≤ 2. Ditto's per-presentation models reach 0.770.
+Equal-opportunity gaps are 0.054 (gender), 0.023 (low income) and 0.021
+(disability). LiRA stays at chance (TPR at 1% FPR ≤ 0.025), and the audit's
+lower bound stays below the accountant at every budget.
+
 ## Ethical considerations
 
 - **Risk labels shape how students are treated.** A false positive can mean
@@ -96,9 +104,12 @@ accountant's ε at every budget tested.
 
 ## Caveats and recommendations
 
-- All results are on synthetic data with a known generating process. The
-  OULAD loader exists to test them on real data, and those numbers are not
-  yet in this card.
+- The headline results are on synthetic data with a known generating
+  process. OULAD confirms the qualitative picture but is one dataset from one
+  university, with course presentations rather than schools as clients.
+- On OULAD at ε ≤ 2, F1 looks acceptable (0.57–0.61) while AUROC is near
+  chance: with 44% at risk, flagging everyone scores F1 ≈ 0.61. Judge a
+  private model by AUROC or calibration, not F1 alone.
 - With 20 schools, DP is expensive: AUROC falls by 0.06 at ε = 4. More
   schools per round lower the noise per school and narrow that gap.
 - Subgroup-gap estimates are noisy at this test-set size. Do not read a

@@ -20,6 +20,9 @@ def raw_dir(tmp_path):
         for k in (1, 2):
             asm.append({"code_module": m, "code_presentation": p, "id_assessment": len(asm),
                         "assessment_type": "TMA", "date": 14 * k, "weight": 10})
+        # the real files leave final-exam dates blank ("?")
+        asm.append({"code_module": m, "code_presentation": p, "id_assessment": len(asm),
+                    "assessment_type": "Exam", "date": np.nan, "weight": 100})
         for _ in range(40):
             sid += 1
             result = rng.choice(["Pass", "Distinction", "Fail", "Withdrawn"])
@@ -37,14 +40,18 @@ def raw_dir(tmp_path):
             for d in rng.choice(np.arange(-5, 60), size=8, replace=False):
                 vle.append({"code_module": m, "code_presentation": p, "id_student": sid,
                             "id_site": 1, "date": int(d), "sum_click": int(rng.integers(1, 9))})
-            for a in asm[-2:]:
+            for a in asm[-3:-1]:
                 if rng.random() < 0.7:
+                    score = np.nan if sid % 11 == 0 else float(rng.integers(30, 100))
                     sub.append({"id_assessment": a["id_assessment"], "id_student": sid,
                                 "date_submitted": a["date"] + int(rng.integers(-3, 4)),
-                                "is_banked": 0, "score": float(rng.integers(30, 100))})
+                                "is_banked": 0, "score": score})
+            if rng.random() < 0.2:                       # an exam sat early, date unknown
+                sub.append({"id_assessment": asm[-1]["id_assessment"], "id_student": sid,
+                            "date_submitted": 20, "is_banked": 0, "score": 50.0})
     for name, data in [("studentInfo", rows), ("studentRegistration", reg),
                        ("studentVle", vle), ("assessments", asm), ("studentAssessment", sub)]:
-        pd.DataFrame(data).to_csv(tmp_path / f"{name}.csv", index=False)
+        pd.DataFrame(data).to_csv(tmp_path / f"{name}.csv", index=False, na_rep="?")
     return tmp_path
 
 

@@ -11,8 +11,9 @@ student will withdraw or fail (``final_result`` ∈ {Withdrawn, Fail}). Students
 who already unregistered before the cutoff are dropped, because flagging them
 would be trivial and useless.
 
-This module does not download anything. Get the archive from
-https://analyse.kmi.open.ac.uk/open_dataset, unzip it, then run::
+This module does not download anything. Get the archive from the UCI
+Machine Learning Repository (dataset 349,
+https://archive.ics.uci.edu/dataset/349), unzip it, then run::
 
     fedpriv oulad --raw-dir path/to/unzipped --out-dir data/oulad
     fedpriv train --data data/oulad/students.csv
@@ -42,7 +43,8 @@ def _read(raw_dir: Path, name: str, **kw) -> pd.DataFrame:
     path = raw_dir / name
     if not path.exists():
         raise FileNotFoundError(f"{path} not found; see the fedpriv.data.oulad docstring")
-    return pd.read_csv(path, **kw)
+    # OULAD writes missing values as "?" (exam dates, scores, unregistration dates).
+    return pd.read_csv(path, na_values=["?"], **kw)
 
 
 def build(raw_dir: Path | str, cutoff_days: int = 28) -> tuple[pd.DataFrame, dict]:

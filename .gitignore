@@ -44,6 +44,7 @@ plots/
 /results/figures/
 *.jpg
 *.pdf
+!/docs/report/fedpriv-report.pdf
 
 # =========================
 # Data

@@ -87,8 +87,17 @@ Analytics Dataset (Kuzilek et al. 2017, CC BY 4.0):
 - students who had already unregistered by day 28 are excluded, so the task
   is genuinely predictive.
 
-Download the data yourself from the Open University; this repository does not
-redistribute it.
+After that filter, 27,538 students remain. Presentations hold 348–2,021
+students each, and their at-risk rates run from 25% to 56% (44% overall). In
+the raw data, 31% of students withdrew, 22% failed, 38% passed and 9% passed
+with distinction. The evaluation subgroups are 45% female, 31% from the two
+lowest deprivation deciles ("low income", from `imd_band`), and 9.5% with a
+declared disability. `imd_band` is missing for about 3% of students, who
+count as not low-income.
+
+Download the data from the UCI Machine Learning Repository (dataset 349);
+this repository does not redistribute it. Results on it are in
+`docs/results/oulad/` and the README.
 
 ## Distribution and maintenance
 
