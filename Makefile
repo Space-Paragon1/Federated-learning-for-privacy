@@ -1,4 +1,4 @@
-.PHONY: install test lint format data train experiment figures docs report net-demo docker-demo clean
+.PHONY: install test lint format data train experiment figures docs report demo-gif net-demo docker-demo clean
 
 install:      ## editable install with dev extras
 	pip install -e ".[dev]"
@@ -33,6 +33,12 @@ CHROME ?= "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 report:       ## render docs/report/report.html to PDF with headless Chrome
 	$(CHROME) --headless=new --disable-gpu --no-pdf-header-footer \
 		--print-to-pdf="$(CURDIR)/docs/report/fedpriv-report.pdf" "file://$(CURDIR)/docs/report/report.html"
+
+demo-gif:     ## record the dashboard explorer as the README GIFs (needs Node 22+ and Chrome)
+	for theme in light dark; do \
+		CHROME=$(CHROME) node scripts/record_dashboard.mjs build/demo-$$theme $$theme && \
+		python scripts/frames_to_gif.py build/demo-$$theme docs/media/dashboard-$$theme.gif || exit 1; \
+	done
 
 net-demo:     ## coordinator + one OS process per school, over HTTP on localhost
 	fedpriv net-demo --clients 8 --rounds 20 --secure-agg --straggler 7 --round-timeout 3

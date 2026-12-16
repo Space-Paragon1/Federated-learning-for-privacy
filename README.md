@@ -20,6 +20,18 @@ with a privacy-budget explorer ·
 [threat model](docs/THREAT_MODEL.md) · [model card](docs/MODEL_CARD.md) ·
 [datasheet](docs/DATASHEET.md)
 
+<a href="https://space-paragon1.github.io/Federated-learning-for-privacy/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/dashboard-dark.gif">
+    <img src="docs/media/dashboard-light.gif" width="820"
+         alt="The dashboard's privacy-budget explorer: dragging the noise slider moves the privacy budget epsilon between 14 and 0.5 and the measured test AUROC between 0.78 and 0.63, then hovering the charts shows epsilon after each round and AUROC at each measured budget.">
+  </picture>
+</a>
+
+*Less noise buys accuracy and spends privacy. ε is computed live in the
+browser with the same accountant as the Python code; AUROC comes from
+measured 5-seed runs. Re-record with `make demo-gif`.*
+
 ---
 
 ## Results at a glance
