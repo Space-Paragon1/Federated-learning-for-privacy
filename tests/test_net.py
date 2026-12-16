@@ -70,8 +70,10 @@ def test_network_run_matches_the_simulator(schools):
 
 
 def test_straggler_is_dropped_and_run_finishes(schools):
-    cfg = FLConfig(rounds=3, client_frac=1.0, seed=0)
-    result, logs, _ = _run(cfg, schools, round_timeout=0.4, straggle={"2": 0.8})
+    # Generous deadline so slow CI runners never drop an honest school; the
+    # straggler sleeps past it in every round.
+    cfg = FLConfig(rounds=2, client_frac=1.0, seed=0)
+    result, logs, _ = _run(cfg, schools, round_timeout=1.5, straggle={"2": 2.0})
     rounds = [r for r in logs if r["event"] == "round"]
     assert all(r["arrived"] == 4 and r["stragglers"] == ["2"] for r in rounds)
     assert result["n_evaluated"] == 5 and result["auroc"] > 0.6
@@ -173,10 +175,13 @@ def test_networked_secure_aggregation_matches_plain_fedavg(schools):
 
 
 def test_networked_secure_aggregation_recovers_a_dropout(schools):
-    cfg = FLConfig(rounds=2, client_frac=1.0, seed=0, secure_agg=True)
-    result, logs, _ = _run(cfg, schools, round_timeout=0.5, straggle={"2": 1.0})
-    rounds = [r for r in logs if r["event"] == "round"]
-    assert all(r["secure_agg"]["recovered"] == ["2"] and r["arrived"] == 4 for r in rounds)
+    # One round: school 2 shares its keys, then stalls past the masked-input
+    # deadline, so its pairwise masks must be rebuilt from Shamir shares.
+    cfg = FLConfig(rounds=1, client_frac=1.0, seed=0, secure_agg=True)
+    result, logs, _ = _run(cfg, schools, round_timeout=1.5, straggle={"2": 2.5})
+    (rnd,) = [r for r in logs if r["event"] == "round"]
+    assert rnd["secure_agg"]["u2"] == 5 and rnd["secure_agg"]["recovered"] == ["2"]
+    assert rnd["arrived"] == 4 and not rnd["secure_agg"]["aborted"]
     assert result["auroc"] > 0.6
 
 
