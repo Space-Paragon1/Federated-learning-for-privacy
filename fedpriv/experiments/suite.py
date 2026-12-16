@@ -398,6 +398,106 @@ def exp_personalization(ctx: Context) -> None:
     ctx.results["personalization"] = sweep[-1]
 
 
+DP_MECHANISMS = {
+    "poisson": "DP-FedAvg, random sampling (amplified)",
+    "cyclic": "DP-FedAvg, fixed rota",
+    "tree": "DP-FTRL, fixed rota",
+}
+SERVER_STEPS = {
+    "FedAvg step (lr 1)": {},
+    "Smaller step (lr 0.1)": {"server_lr": 0.1},
+    "FedAdam (lr 0.1)": {"server_opt": "adam", "server_lr": 0.1},
+}
+
+
+def exp_dp_ftrl(ctx: Context) -> None:
+    """DP-FTRL vs DP-FedAvg with and without amplification, under three server steps.
+
+    Random sampling buys amplification only if each school really joins by a
+    secret coin flip. The two rota mechanisms drop that assumption: schools
+    join on a fixed public schedule. For each server step this measures all
+    three across the budget sweep, then explains the gap at ε = 4 with the
+    exact noise each mechanism puts on the running sum and on each round's
+    step, and the measured distance of each final model from the same
+    training run without noise.
+    """
+    from fedpriv.fl.sampling import make_rota
+    from fedpriv.fl.trainer import _resolve_dp
+    from fedpriv.privacy.tree import noise_profile
+
+    targets = [8.0, 2.0] if ctx.quick else [16.0, 8.0, 4.0, 2.0, 1.0, 0.5]
+    explain_eps = 4.0 if 4.0 in targets else targets[-1]
+    servers: dict[str, dict] = {}
+    models: dict[tuple[str, str], list] = {}
+    for server, over in SERVER_STEPS.items():
+        base = run_seeds(ctx, lambda s, o=over: ctx.config(s, eval_every=ctx.rounds, **o))
+        out = {"no_dp": {"auroc": base["final"]["auroc"],
+                         "auroc_ci": base["final_ci"].get("auroc", 0.0)}}
+        for mech in DP_MECHANISMS:
+            cols: dict[str, list] = {"auroc": [], "auroc_ci": [], "f1": [], "sigma": []}
+            for eps in targets:
+                res = run_seeds(ctx, lambda s, e=eps, m=mech, o=over: ctx.config(
+                    s, eval_every=ctx.rounds, dp__enabled=True, dp__target_epsilon=e,
+                    dp__clip_norm=1.0, dp__mechanism=m, **o), keep=eps == explain_eps)
+                if "_runs" in res:
+                    models[(server, mech)] = res.pop("_runs")
+                cols["auroc"].append(res["final"]["auroc"])
+                cols["auroc_ci"].append(res["final_ci"].get("auroc", 0.0))
+                cols["f1"].append(res["final"]["f1"])
+                cols["sigma"].append(res["privacy"]["noise_multiplier"])
+            out[mech] = cols
+        servers[server] = out
+        line = "  ".join(f"{m} {out[m]['auroc'][targets.index(explain_eps)]:.3f}"
+                         for m in DP_MECHANISMS)
+        print(f"  {server:22s} no DP {out['no_dp']['auroc']:.3f}   at ε={explain_eps:g}: {line}")
+
+    # Why: exact noise on the running sum and on each step, at ε = explain_eps.
+    seed0 = ctx.seeds[0]
+    ds0 = ctx.dataset(seed0)
+    rota = make_rota(ds0.client_ids, ctx.config(seed0).client_frac, seed0)
+    noise_rows = []
+    for mech in DP_MECHANISMS:
+        cfg = ctx.config(seed0, dp__enabled=True, dp__target_epsilon=explain_eps,
+                         dp__clip_norm=1.0, dp__mechanism=mech)
+        dp = _resolve_dp(cfg, ds0.client_ids)
+        if mech == "poisson":
+            denom = cfg.client_frac * len(ds0.client_ids)
+            running, step = np.sqrt(np.arange(1, ctx.rounds + 1)), np.ones(ctx.rounds)
+        else:
+            denom = rota.mean_cohort
+            running, step = noise_profile(ctx.rounds, dp.tree_restart if mech == "tree" else 1,
+                                          dp.tree_estimator)
+        scale = dp.noise_multiplier * dp.clip_norm / denom
+        errors = {}
+        for server, over in SERVER_STEPS.items():
+            dists = []
+            for seed, noisy in zip(ctx.seeds, models[(server, mech)]):
+                clean = run_federated(ctx.dataset(seed), ctx.config(
+                    seed, eval_every=ctx.rounds, dp__enabled=True, dp__noise_multiplier=1e-9,
+                    dp__clip_norm=1.0, dp__mechanism=mech, **over))
+                dists.append(float(np.linalg.norm(noisy.theta - clean.theta)))
+            errors[server] = mean_ci(dists)[0]
+        noise_rows.append({
+            "mechanism": mech, "noise_multiplier": dp.noise_multiplier,
+            "tree_restart": dp.tree_restart if mech == "tree" else None,
+            "running_std_mean": float(scale * running.mean()),
+            "running_std_final": float(scale * running[-1]),
+            "step_std_mean": float(scale * np.sqrt((step ** 2).mean())),
+            "model_error": errors,
+        })
+        print(f"  {mech:8s} σ={dp.noise_multiplier:5.2f}  noise on running sum "
+              f"{scale * running.mean():.2f}  per step {scale * np.sqrt((step ** 2).mean()):.2f}"
+              "  distance from noise-free model: "
+              + "  ".join(f"{v:.2f}" for v in errors.values()))
+
+    ctx.results["dp_ftrl"] = {
+        "epsilons": targets, "mechanisms": DP_MECHANISMS, "servers": servers,
+        "explain": {"epsilon": explain_eps, "rows": noise_rows,
+                    "rota_period": rota.period, "cohort": rota.mean_cohort,
+                    "n_clients": len(ds0.client_ids)},
+    }
+
+
 EXPERIMENTS: dict[str, tuple[str, Callable[[Context], None]]] = {
     "centralized": ("Centralized baseline (pooled data, no privacy)", exp_centralized),
     "fedavg": ("FedAvg (no DP)", exp_fedavg),
@@ -415,6 +515,7 @@ EXPERIMENTS: dict[str, tuple[str, Callable[[Context], None]]] = {
     "heterogeneity": ("Client drift vs concept shift (FedAvg, FedProx, SCAFFOLD, server "
                       "optimizers)", exp_heterogeneity),
     "fairness": ("Fairness across schools and student subgroups", exp_fairness),
+    "dp_ftrl": ("DP-FTRL vs DP-FedAvg with and without amplification", exp_dp_ftrl),
 }
 
 

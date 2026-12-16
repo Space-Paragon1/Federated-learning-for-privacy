@@ -1,10 +1,12 @@
 """The federated training loop.
 
 One round:
-  1. Sample schools (fixed-size, or Poisson when DP is on) and apply dropout.
+  1. Pick schools (fixed-size, Poisson for DP-FedAvg, or the fixed rota for the
+     no-amplification mechanisms) and apply dropout.
   2. Each surviving school trains locally and uploads its update Δ_i
      (optionally QSGD-compressed; optionally a Byzantine attacker).
-  3. The server aggregates: plain/robust rules, or DP-FedAvg (clip, sum, noise).
+  3. The server aggregates: plain/robust rules, or DP (clip, sum, then noise
+     per round for DP-FedAvg or through tree aggregation for DP-FTRL).
      With ``secure_agg`` the server only ever sees the *sum*, computed by the
      Bonawitz et al. protocol, which also survives schools dropping mid-round.
   4. θ ← θ + η_server · aggregate.
@@ -14,14 +16,14 @@ One round:
 from __future__ import annotations
 
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 
 from fedpriv.data.dataset import FederatedDataset
 from fedpriv.fl.aggregators import aggregate
 from fedpriv.fl.client import LocalTrainConfig, local_update
-from fedpriv.fl.sampling import schedule_round
+from fedpriv.fl.sampling import RoundSchedule, apply_dropout, make_rota, schedule_round
 from fedpriv.fl.server_opt import ServerOptimizer
 from fedpriv.metrics.classification import (
     confusion_counts,
@@ -31,22 +33,23 @@ from fedpriv.metrics.classification import (
 from fedpriv.metrics.fairness import per_client_fairness, subgroup_gaps
 from fedpriv.metrics.systems import RoundSystemMetrics, compute_system_summary
 from fedpriv.models import Model, build_model
-from fedpriv.privacy.accountant import RDPAccountant, calibrate_noise_multiplier
+from fedpriv.privacy.accountant import calibrate_gaussian, calibrate_noise_multiplier
 from fedpriv.privacy.compression import (
     CompressionConfig,
     dense_bytes,
     qsgd_bytes,
     stochastic_quantize,
 )
-from fedpriv.privacy.dp import DPConfig, clip_rows, dp_fedavg_aggregate
+from fedpriv.privacy.dp import DPConfig, DPRelease, clip_rows
 from fedpriv.privacy.secure_aggregation import SecAggAbort, SecureAggregator
+from fedpriv.privacy.tree import choose_restart, tree_sensitivity_sq
 
 
 @dataclass
 class FLConfig:
     rounds: int = 30
     client_frac: float = 0.5
-    sampling: str = "fixed"           # fixed | poisson  (DP always uses poisson)
+    sampling: str = "fixed"           # fixed | poisson  (DP sets it: poisson, or the rota)
     dropout: float = 0.0
     aggregator: str = "fedavg"
     aggregator_kwargs: dict = field(default_factory=dict)
@@ -116,7 +119,12 @@ def evaluate_model(model: Model, theta: np.ndarray, ds: FederatedDataset,
     return metrics, threshold, groups
 
 
-def _resolve_dp(cfg: FLConfig) -> DPConfig:
+def _resolve_dp(cfg: FLConfig, client_ids: list | None = None) -> DPConfig:
+    """Fill in what the DP settings leave open: σ for a target ε, and the tree's restart.
+
+    The rota mechanisms (``cyclic``, ``tree``) need ``client_ids`` to build the
+    schedule their sensitivity is computed from.
+    """
     dp = cfg.dp
     if not dp.enabled:
         return dp
@@ -124,10 +132,21 @@ def _resolve_dp(cfg: FLConfig) -> DPConfig:
         raise ValueError("DP-FedAvg's guarantee assumes sum aggregation; use aggregator='fedavg'.")
     if dp.noise_multiplier <= 0 and dp.target_epsilon is None:
         raise ValueError("DP needs noise_multiplier > 0 or a target_epsilon.")
+    if dp.mechanism == "poisson":
+        if dp.target_epsilon is not None:
+            sigma = calibrate_noise_multiplier(dp.target_epsilon, cfg.client_frac, cfg.rounds,
+                                               dp.target_delta)
+            dp = replace(dp, noise_multiplier=sigma)
+        return dp
+    if client_ids is None:
+        raise ValueError(f"the {dp.mechanism} mechanism needs the list of schools")
+    part = make_rota(client_ids, cfg.client_frac, cfg.seed).participation(cfg.rounds)
+    if dp.mechanism == "tree" and dp.tree_restart == 0:
+        dp = replace(dp, tree_restart=choose_restart(part, dp.tree_estimator))
     if dp.target_epsilon is not None:
-        sigma = calibrate_noise_multiplier(dp.target_epsilon, cfg.client_frac, cfg.rounds,
-                                           dp.target_delta)
-        dp = DPConfig(True, sigma, dp.clip_norm, dp.target_delta, dp.target_epsilon)
+        restart = dp.tree_restart if dp.mechanism == "tree" else 1
+        dp = replace(dp, noise_multiplier=calibrate_gaussian(
+            dp.target_epsilon, tree_sensitivity_sq(part, restart), dp.target_delta))
     return dp
 
 
@@ -174,14 +193,15 @@ def _qffl(mat: np.ndarray, losses: np.ndarray, q: float, lipschitz: float) -> np
 
 
 def _secure_round(cfg: FLConfig, dp: DPConfig, secagg: SecureAggregator, mat: np.ndarray,
-                  weights: np.ndarray, sched, expected_clients: float,
-                  rng: np.random.Generator, n_params: int) -> tuple[np.ndarray | None, dict]:
+                  weights: np.ndarray, sched, n_params: int) -> tuple[np.ndarray | None, dict]:
     """One aggregation step where the server only learns Σ_i payload_i.
 
     Clients do everything that needs their own update locally: clipping (DP),
     or pre-multiplying by their sample count and appending that count (weighted
     FedAvg), so the server can finish the job from the sum alone. Schools that
     were selected but dropped out after key sharing are recovered with Shamir.
+    With DP this returns the clipped sum (zeros if the protocol aborted, since
+    the round must still release noise); the caller adds the noise.
     """
     info: dict = {"frac_clipped": 0.0}
     if dp.enabled:
@@ -206,8 +226,7 @@ def _secure_round(cfg: FLConfig, dp: DPConfig, secagg: SecureAggregator, mat: np
             return None, info
         total = np.zeros(n_params)     # DP still releases noise for an empty round
     if dp.enabled:
-        noise = rng.normal(0.0, dp.noise_multiplier * dp.clip_norm, size=n_params)
-        return (total + noise) / expected_clients, info
+        return total, info
     return total[:-1] / total[-1], info
 
 
@@ -233,15 +252,21 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
     client_ids = ds.client_ids
     n_params = model.n_params
 
-    dp = _resolve_dp(cfg)
-    sampling = "poisson" if dp.enabled else cfg.sampling
-    accountant = RDPAccountant() if dp.enabled else None
+    dp = _resolve_dp(cfg, client_ids)
+    rota = (make_rota(client_ids, cfg.client_frac, cfg.seed)
+            if dp.enabled and dp.mechanism != "poisson" else None)
+    sampling = ("poisson" if rota is None else "rota") if dp.enabled else cfg.sampling
     n_canaries = 0 if canaries is None else len(canaries)
-    if n_canaries and (not dp.enabled or cfg.secure_agg):
-        raise ValueError("Canaries audit central DP-FedAvg; enable dp, without secure_agg.")
+    if n_canaries and (not dp.enabled or cfg.secure_agg or rota is not None):
+        raise ValueError("Canaries audit central Poisson DP-FedAvg; enable dp, without "
+                         "secure_agg.")
     if n_canaries and canaries.shape[1] != n_params:
         raise ValueError(f"canaries must have {n_params} columns")
-    expected_clients = cfg.client_frac * (len(client_ids) + n_canaries)
+    expected_clients = (cfg.client_frac * (len(client_ids) + n_canaries) if rota is None
+                        else rota.mean_cohort)
+    mech = (DPRelease(dp, n_params, expected_clients, rng, cfg.client_frac,
+                      rota.participation(cfg.rounds) if rota else None)
+            if dp.enabled else None)
 
     per_round: list[dict] = []
     sys_rounds: list[RoundSystemMetrics] = []
@@ -268,7 +293,11 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
 
     for r in range(1, cfg.rounds + 1):
         t0 = time.perf_counter()
-        sched = schedule_round(rng, client_ids, cfg.client_frac, cfg.dropout, sampling)
+        if rota is not None:
+            cohort = rota.cohort(r)
+            sched = RoundSchedule(cohort, apply_dropout(rng, cohort, cfg.dropout))
+        else:
+            sched = schedule_round(rng, client_ids, cfg.client_frac, cfg.dropout, sampling)
 
         deltas, weights, upload, losses, dcs = [], [], 0, [], []
         for cid in sched.survivors:
@@ -311,21 +340,23 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
 
         if cfg.secure_agg:
             update, info = _secure_round(cfg, dp, secagg, mat, np.asarray(weights, float),
-                                         sched, expected_clients, rng, n_params)
+                                         sched, n_params)
             if info.get("aborted"):
                 secagg_aborts += 1
             else:
                 upload = info["bytes_up"]
             if dp.enabled:
                 clip_stats.append(info["frac_clipped"])
-                accountant.step(cfg.client_frac, dp.noise_multiplier)
+                update = mech.release(update)
             if update is not None:
                 theta = server.step(theta, update)
         elif dp.enabled:
-            update, info = dp_fedavg_aggregate(mat, dp, expected_clients, rng, n_params)
-            clip_stats.append(info["frac_clipped"])
-            accountant.step(cfg.client_frac, dp.noise_multiplier)
-            theta = server.step(theta, update)
+            total, frac = np.zeros(n_params), 0.0
+            if len(mat):
+                clipped, norms = clip_rows(mat, dp.clip_norm)
+                total, frac = clipped.sum(axis=0), float((norms > dp.clip_norm).mean())
+            clip_stats.append(frac)
+            theta = server.step(theta, mech.release(total))
         elif len(mat):
             if cfg.aggregator == "qffl":
                 update = _qffl(mat, np.asarray(losses), cfg.aggregator_kwargs.get("q", 1.0),
@@ -347,7 +378,7 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
 
         if r % cfg.eval_every == 0 or r == cfg.rounds:
             metrics, _, _ = evaluate_model(model, theta, ds)
-            eps = accountant.epsilon(dp.target_delta) if accountant else None
+            eps = mech.epsilon() if mech else None
             record = {"round": r, **metrics, "epsilon": eps,
                       "n_selected": len(sched.selected), "n_returned": len(sched.survivors),
                       "total_bytes": sys_rounds[-1].total_bytes, "wall_time_s": elapsed}
@@ -365,13 +396,22 @@ def run_federated(ds: FederatedDataset, cfg: FLConfig, model: Model | None = Non
         personalized = _evaluate_personal(model, theta, personal, ds, threshold)
     privacy = {"enabled": dp.enabled}
     if dp.enabled:
-        eps, order = accountant.epsilon_and_order(dp.target_delta)
+        eps, order = mech.epsilon_and_order()
         privacy.update({
             "unit": "school (client-level DP)", "epsilon": eps, "delta": dp.target_delta,
             "rdp_order": order, "noise_multiplier": dp.noise_multiplier,
-            "clip_norm": dp.clip_norm, "sampling_rate": cfg.client_frac, "rounds": cfg.rounds,
+            "clip_norm": dp.clip_norm,
+            "sampling_rate": cfg.client_frac if rota is None else None, "rounds": cfg.rounds,
             "avg_frac_clipped": float(np.mean(clip_stats)) if clip_stats else 0.0,
+            "mechanism": dp.mechanism,
         })
+        if rota is not None:
+            privacy.update({"cohort_size": rota.mean_cohort, "rota_period": rota.period,
+                            "sensitivity_sq": mech.sensitivity_sq()})
+        if dp.mechanism == "tree":
+            privacy.update({"tree_restart": dp.tree_restart,
+                            "tree_estimator": dp.tree_estimator,
+                            "tree_blocks_released": mech.tree.blocks_released})
     if cfg.secure_agg:
         privacy["secure_aggregation"] = {
             "protocol": "Bonawitz et al. 2017 (X25519 + ChaCha20 masks + Shamir t-of-n)",

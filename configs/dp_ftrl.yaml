@@ -1,0 +1,25 @@
+# School-level DP-FTRL (Kairouz et al. 2021): no random sampling.
+# Schools are split once into cohorts of client_frac*N and join on that fixed,
+# public rota. The server releases noisy running sums of the clipped updates
+# through tree aggregation, so no privacy is claimed from sampling.
+# FedAdam's momentum averages the tree's increments; with the plain server
+# step (server_opt: sgd, server_lr: 1.0) DP-FTRL trains worse than the rota.
+# Run:  fedpriv train --config configs/dp_ftrl.yaml
+rounds: 30
+client_frac: 0.5
+aggregator: fedavg        # DP requires sum aggregation
+server_opt: adam
+server_lr: 0.1
+seed: 42
+local:
+  steps: 200
+  lr: 0.05
+  l2: 0.001
+dp:
+  enabled: true
+  mechanism: tree         # poisson (DP-FedAvg) | cyclic (rota, no tree) | tree (DP-FTRL)
+  tree_restart: 0         # rounds per tree; 0 picks the least-noise period for the rota
+  tree_estimator: efficient
+  clip_norm: 1.0
+  target_delta: 1.0e-5
+  target_epsilon: 4.0

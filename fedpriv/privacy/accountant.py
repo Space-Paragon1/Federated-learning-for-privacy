@@ -102,6 +102,39 @@ def calibrate_noise_multiplier(target_epsilon: float, q: float, steps: int, delt
     return hi
 
 
+def rdp_gaussian(noise_multiplier: float, sensitivity_sq: float = 1.0,
+                 orders: Sequence[int] = DEFAULT_ORDERS) -> np.ndarray:
+    """RDP of one Gaussian mechanism: α·Δ²/(2σ²), with Δ² in units of the clip norm squared.
+
+    Covers every release that is a single Gaussian mechanism over a fixed,
+    public schedule (no sampling): per-round noise on a rota, and the whole
+    tree of DP-FTRL, whose sensitivity comes from
+    :func:`fedpriv.privacy.tree.tree_sensitivity_sq`.
+    """
+    if sensitivity_sq == 0.0:
+        return np.zeros(len(orders))
+    if noise_multiplier <= 0.0:
+        return np.full(len(orders), np.inf)
+    a = np.asarray(orders, dtype=float)
+    return a * sensitivity_sq / (2.0 * noise_multiplier ** 2)
+
+
+def gaussian_epsilon(noise_multiplier: float, sensitivity_sq: float, delta: float,
+                     orders: Sequence[int] = DEFAULT_ORDERS) -> float:
+    """ε of a Gaussian mechanism with noise multiplier σ and squared sensitivity Δ²."""
+    return rdp_to_epsilon(rdp_gaussian(noise_multiplier, sensitivity_sq, orders), delta,
+                          orders)[0]
+
+
+def calibrate_gaussian(target_epsilon: float, sensitivity_sq: float, delta: float) -> float:
+    """Smallest σ with ε ≤ target for a Gaussian mechanism of squared sensitivity Δ².
+
+    ε depends on σ only through σ/Δ, so this scales the unit-sensitivity
+    answer (q = 1, one step of the sampled Gaussian) by Δ.
+    """
+    return math.sqrt(sensitivity_sq) * calibrate_noise_multiplier(target_epsilon, 1.0, 1, delta)
+
+
 @dataclass
 class RDPAccountant:
     """Stateful accountant that composes heterogeneous SGM steps."""

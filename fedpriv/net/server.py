@@ -6,7 +6,8 @@ Lifecycle
    training-set size and the sufficient statistics (n, Σx, Σx²) of its
    features. When all have arrived the server combines the statistics into a
    global mean and std (federated standardization over the wire).
-2. **Rounds.** The server samples schools (Poisson when DP is on), hands
+2. **Rounds.** The server picks schools (Poisson for DP-FedAvg, the fixed
+   rota for the no-amplification mechanisms and DP-FTRL), hands
    the selected ones the global parameters through ``/task`` (long-poll), and
    waits for ``/update`` until all have answered or the round **deadline**
    passes. Late schools are treated as dropouts for that round; a duplicate or
@@ -21,9 +22,9 @@ With ``secure_agg`` the update collection in step 2 becomes the four stages of
 each with its own deadline; a school that drops after sharing keys is
 recovered from the others' Shamir shares.
 
-Aggregation reuses the simulator's code (FedAvg, robust rules, DP-FedAvg with
-the RDP accountant, server optimizers), so a networked run means the same as
-a simulated one. Every round emits one structured JSON log line.
+Aggregation reuses the simulator's code (FedAvg, robust rules, DP-FedAvg and
+DP-FTRL with their accountants, server optimizers), so a networked run means
+the same as a simulated one. Every round emits one structured JSON log line.
 """
 from __future__ import annotations
 
@@ -36,15 +37,14 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from fedpriv.fl.aggregators import aggregate
-from fedpriv.fl.sampling import sample_clients
+from fedpriv.fl.sampling import make_rota, sample_clients
 from fedpriv.fl.server_opt import ServerOptimizer
 from fedpriv.fl.trainer import FLConfig, _resolve_dp
 from fedpriv.metrics.classification import THRESHOLD_GRID, f1_from_counts, select_threshold
 from fedpriv.models import build_model
 from fedpriv.net.protocol import auroc_from_histograms, decode, encode
 from fedpriv.net.secagg import SecAggServer, decode_words
-from fedpriv.privacy.accountant import RDPAccountant
-from fedpriv.privacy.dp import dp_fedavg_aggregate
+from fedpriv.privacy.dp import DPRelease, clip_rows
 from fedpriv.privacy.secure_aggregation import SecAggAbort
 
 
@@ -61,8 +61,15 @@ class Coordinator:
         self.model = build_model(cfg.model, n_features, **cfg.model_kwargs)
         self.rng = np.random.default_rng(cfg.seed)
         self.theta = self.model.init_params(self.rng)
-        self.dp = _resolve_dp(cfg)
-        self.accountant = RDPAccountant() if self.dp.enabled else None
+        self.dp = _resolve_dp(cfg, self.expected)
+        self.rota = (make_rota(self.expected, cfg.client_frac, cfg.seed)
+                     if self.dp.enabled and self.dp.mechanism != "poisson" else None)
+        denominator = (cfg.client_frac * len(self.expected) if self.rota is None
+                       else self.rota.mean_cohort)
+        self.mech = (DPRelease(self.dp, self.model.n_params, denominator, self.rng,
+                               cfg.client_frac,
+                               self.rota.participation(cfg.rounds) if self.rota else None)
+                     if self.dp.enabled else None)
         self.server_opt = ServerOptimizer(cfg.server_opt, lr=cfg.server_lr,
                                           **cfg.server_opt_kwargs)
         self.cond = threading.Condition()
@@ -181,7 +188,7 @@ class Coordinator:
         self.cond.notify_all()
         self.cond.wait_for(lambda: set(members) <= set(store), timeout=self.round_timeout)
 
-    def _secure_round(self, expected_clients: float) -> tuple[np.ndarray | None, dict]:
+    def _secure_round(self) -> tuple[np.ndarray | None, dict]:
         sa = SecAggServer()
         info: dict = {"aborted": False}
         with self.cond:
@@ -216,11 +223,9 @@ class Coordinator:
                 total = sa.finish()
             except SecAggAbort:
                 info["aborted"], info["arrived"] = True, []
-        if self.dp.enabled:
-            total = np.zeros(self.model.n_params) if total is None else total
-            noise = self.rng.normal(0.0, self.dp.noise_multiplier * self.dp.clip_norm,
-                                    size=self.model.n_params)
-            return (total + noise) / expected_clients, info
+        if self.dp.enabled:   # an aborted round still releases noise
+            return self.mech.release(np.zeros(self.model.n_params) if total is None
+                                     else total), info
         if total is None:
             return None, info
         return total[:-1] / total[-1], info
@@ -229,19 +234,19 @@ class Coordinator:
         with self.cond:
             self.cond.wait_for(lambda: self.scaler is not None)
         sampling = "poisson" if self.dp.enabled else self.cfg.sampling
-        expected_clients = self.cfg.client_frac * len(self.expected)
         for r in range(1, self.cfg.rounds + 1):
             t0 = time.monotonic()
             with self.cond:
                 self.round = r
-                idx = sample_clients(self.rng, list(range(len(self.expected))),
-                                     self.cfg.client_frac, sampling)
-                self.selected = {self.expected[i] for i in idx}
+                if self.rota is not None:
+                    self.selected = set(self.rota.cohort(r))
+                else:
+                    idx = sample_clients(self.rng, list(range(len(self.expected))),
+                                         self.cfg.client_frac, sampling)
+                    self.selected = {self.expected[i] for i in idx}
                 self.received = {}
             if self.cfg.secure_agg:
-                update, info = self._secure_round(expected_clients)
-                if self.accountant:
-                    self.accountant.step(self.cfg.client_frac, self.dp.noise_multiplier)
+                update, info = self._secure_round()
                 if update is not None:
                     self.theta = self.server_opt.step(self.theta, update)
                 self._log_round(r, t0, info["arrived"], info["bytes"],
@@ -258,10 +263,9 @@ class Coordinator:
                    else np.zeros((0, self.model.n_params)))
             weights = np.array([arrived[c][1] for c in survivors], dtype=float)
             if self.dp.enabled:
-                update, _ = dp_fedavg_aggregate(mat, self.dp, expected_clients, self.rng,
-                                                self.model.n_params)
-                self.accountant.step(self.cfg.client_frac, self.dp.noise_multiplier)
-                self.theta = self.server_opt.step(self.theta, update)
+                total = (clip_rows(mat, self.dp.clip_norm)[0].sum(axis=0) if survivors
+                         else np.zeros(self.model.n_params))
+                self.theta = self.server_opt.step(self.theta, self.mech.release(total))
             elif survivors:
                 update = aggregate(self.cfg.aggregator, mat,
                                    weights if self.cfg.weighted else None,
@@ -285,8 +289,7 @@ class Coordinator:
         rec = {"event": "round", "round": r, "selected": len(self.selected),
                "arrived": len(arrived), "stragglers": sorted(self.selected - set(arrived)),
                "seconds": round(time.monotonic() - t0, 4), "upload_bytes": upload,
-               "epsilon": self.accountant.epsilon(self.dp.target_delta)
-               if self.accountant else None, **extra}
+               "epsilon": self.mech.epsilon() if self.mech else None, **extra}
         self.history.append(rec)
         self.log(rec)
 
@@ -314,9 +317,10 @@ class Coordinator:
             "per_school_f1": per_school,
             "theta": encode(self.theta),
         }
-        if self.accountant:
-            out["epsilon"] = self.accountant.epsilon(self.dp.target_delta)
+        if self.mech:
+            out["epsilon"] = self.mech.epsilon()
             out["delta"] = self.dp.target_delta
+            out["mechanism"] = self.dp.mechanism
         return out
 
 

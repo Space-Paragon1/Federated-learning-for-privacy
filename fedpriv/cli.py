@@ -35,11 +35,14 @@ def _add_train_args(p: argparse.ArgumentParser) -> None:
         "--noise-multiplier": ("dp.noise_multiplier", float),
         "--clip-norm": ("dp.clip_norm", float), "--target-epsilon": ("dp.target_epsilon", float),
         "--target-delta": ("dp.target_delta", float),
+        "--dp-mechanism": ("dp.mechanism", str),
+        "--server-opt": ("server_opt", str), "--server-lr": ("server_lr", float),
         "--compression-bits": ("compression.bits", int),
     }
     for flag, (dest, typ) in flags.items():
         p.add_argument(flag, dest=dest, type=typ, default=None)
-    p.add_argument("--dp", action="store_true", help="enable school-level DP-FedAvg")
+    p.add_argument("--dp", action="store_true",
+                   help="enable school-level DP (--dp-mechanism poisson | cyclic | tree)")
     p.add_argument("--dp-sgd", action="store_true", help="enable student-level DP-SGD")
     p.add_argument("--compress", action="store_true", help="enable QSGD compression")
     p.add_argument("--secure-agg", action="store_true",
@@ -52,10 +55,12 @@ def _add_train_args(p: argparse.ArgumentParser) -> None:
 def _build_config(args: argparse.Namespace) -> FLConfig:
     cfg = load_config(args.config) if args.config else FLConfig()
     for key, value in vars(args).items():
-        direct = {"rounds", "client_frac", "dropout", "aggregator", "seed", "model"}
+        direct = {"rounds", "client_frac", "dropout", "aggregator", "seed", "model",
+                  "server_opt", "server_lr"}
         if ("." in key or key in direct) and value is not None:
             set_dotted(cfg, key, value)
-    if args.dp or getattr(args, "dp.target_epsilon") is not None:
+    if (args.dp or getattr(args, "dp.target_epsilon") is not None
+            or getattr(args, "dp.mechanism") is not None):
         cfg.dp.enabled = True
     if args.dp_sgd:
         cfg.local.dp_sgd.enabled = True
@@ -90,8 +95,8 @@ def cmd_train(args: argparse.Namespace) -> None:
               f"{pz['worst_f1']:.3f}  mean {pz['mean_f1']:.3f}")
     if result.privacy.get("enabled"):
         pr = result.privacy
-        print(f"  school-level DP: (ε={pr['epsilon']:.2f}, δ={pr['delta']:g}) "
-              f"with σ={pr['noise_multiplier']:.3f}, C={pr['clip_norm']}")
+        print(f"  school-level DP ({pr['mechanism']}): (ε={pr['epsilon']:.2f}, "
+              f"δ={pr['delta']:g}) with σ={pr['noise_multiplier']:.3f}, C={pr['clip_norm']}")
     if "student_level" in result.privacy:
         sl = result.privacy["student_level"]
         print(f"  student-level DP: (ε={sl['epsilon_max']:.2f}, δ={sl['delta']:g}) worst case")

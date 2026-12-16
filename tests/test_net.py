@@ -188,3 +188,20 @@ def test_networked_secure_aggregation_recovers_a_dropout(schools):
 def test_secure_aggregation_refuses_robust_aggregators():
     with pytest.raises(ValueError, match="Secure aggregation"):
         Coordinator(FLConfig(secure_agg=True, aggregator="krum"), 8, ["a"], log=lambda r: None)
+
+
+def test_networked_dp_ftrl_matches_the_simulator(schools):
+    """DP-FTRL over HTTP: same rota, same tree noise, same parameters as simulated."""
+    cfg = FLConfig(rounds=5, client_frac=0.6, seed=4)
+    cfg.local.batch_size = None
+    cfg.local.steps = 10
+    cfg.dp.enabled, cfg.dp.mechanism, cfg.dp.target_epsilon = True, "tree", 4.0
+    result, logs, _ = _run(cfg, schools)
+
+    ds = federated_standardize(FederatedDataset(
+        clients={int(c): s for c, s in schools.items()}, feature_names=["f"] * schools["0"].x_train.shape[1], name="t"))
+    sim = run_federated(ds, cfg)
+    np.testing.assert_allclose(decode(result["theta"]), sim.theta, rtol=1e-9, atol=1e-12)
+    assert result["mechanism"] == "tree"
+    assert result["epsilon"] == pytest.approx(sim.privacy["epsilon"])
+    assert [r["arrived"] for r in logs if r["event"] == "round"] == [3, 2, 3, 2, 3]
