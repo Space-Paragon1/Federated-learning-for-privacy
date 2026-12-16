@@ -108,3 +108,7 @@ pytest_cache/
 /results/
 .ruff_cache/
 .hypothesis/
+
+# Networked deployment artifacts
+/deploy/schools/
+/deploy/results/

@@ -143,7 +143,8 @@ test students), so the honest statement is "no detectable effect", not
 | **Evaluation** | AUROC, AUPRC, Brier, ECE; F1 at a federated validation threshold; per-school fairness; subgroup gaps (equal opportunity, FPR, calibration) by gender, income and disability |
 | **Communication** | QSGD stochastic quantization with exact wire-size accounting |
 | **Data** | Synthetic generator with tunable quantity skew, label skew, covariate shift and concept shift; an OULAD loader (32,593 real students, course presentations as clients) with a leakage-safe early-warning cutoff; federated standardization from per-school sufficient statistics |
-| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 140+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
+| **Deployment** | HTTP coordinator and school client processes: registration, long-polled round tasks, round deadlines with straggler dropout, idempotent retries, secure aggregation over the wire with encrypted share relay and dropout recovery, JSON-lines round logs, evaluation from confusion counts and score histograms only. Same parameters as the simulator to 1e-9. Docker Compose with one container per school |
+| **Engineering** | Installable package and CLI, one YAML config schema, multi-seed runner with CIs, 150+ tests (pytest + hypothesis), ruff, GitHub Actions on Python 3.10–3.12 |
 
 ---
 
@@ -181,6 +182,12 @@ fedpriv train --compress --compression-bits 2 --out run.json
 fedpriv train --set algorithm=scaffold                    # or server_opt=adam server_lr=0.1
 fedpriv train --set personalization=ditto ditto_lambda=0.1
 fedpriv train --aggregator qffl --set aggregator_kwargs.q=1.0
+
+# Networked: coordinator plus one OS process (or container) per school
+fedpriv net-demo --clients 8 --rounds 20 --secure-agg --straggler 7 --round-timeout 3
+fedpriv serve --clients 20 --rounds 30 --port 8000         # on the server
+fedpriv school --server http://server:8000 --data school_03.csv   # at each school
+make docker-demo                                          # same, in Docker Compose
 
 # Real data: OULAD (download it yourself, see fedpriv/data/oulad.py)
 fedpriv oulad --raw-dir ~/Downloads/OULAD --out-dir data/oulad
@@ -238,6 +245,33 @@ finished from the sum alone. Robust aggregators need individual updates, so
 they cannot run on top of secure aggregation; the trainer refuses that
 combination instead of silently weakening one of them.
 
+### Running across machines
+
+`fedpriv serve` is the coordinator and `fedpriv school` is one school. A
+school reads only its own CSV, makes its own train/validation/test split, and
+sends three kinds of message: sufficient statistics (n, Σx, Σx²) at
+registration, a parameter update per round it is picked for, and at the end
+confusion counts over the threshold grid plus a 1,000-bin histogram of test
+scores per label. The coordinator never sees a record or a prediction, yet
+reports pooled F1 at the federated threshold and AUROC exact to the bin width.
+
+Each round has a deadline. A school that misses it is dropped for that round,
+and its late update is rejected as stale rather than mixed into the next one.
+Updates carry the round number, so a retry after a timeout cannot be counted
+twice.
+
+With `--secure-agg` the round runs the four stages of Bonawitz et al. over
+HTTP, each with its own deadline: schools advertise two X25519 keys, send
+Shamir shares to each other encrypted with ChaCha20-Poly1305 (the coordinator
+relays ciphertexts it cannot read), upload masked updates, then reveal just
+enough shares to strip the masks. A school that stalls after sharing its keys
+is recovered from the others' shares; the coordinator only ever holds masked
+vectors and their sum. Schools refuse to unmask if the coordinator claims
+fewer than t survivors or names a school that never shared keys, so it cannot
+trick them into exposing one update. Aggregation, DP noise and accounting are the simulator's own functions:
+on the same data with full participation the networked run reaches the
+simulator's parameters to within 1e-9 (`tests/test_net.py`).
+
 ---
 
 ## Repository layout
@@ -248,12 +282,14 @@ fedpriv/
 ├── data/                       # synthetic generator, OULAD loader, splits, federated scaling
 ├── models/                     # logistic regression, MLP (flat θ, per-example grads)
 ├── fl/                         # client training, sampling, aggregators, server optimizers, loop
+├── net/                        # HTTP coordinator, school client, wire protocol, launchers
 ├── privacy/                    # RDP accountant, DP-FedAvg, DP-SGD, secure aggregation, QSGD
 ├── attacks/                    # membership inference (loss, LiRA), update inversion, Byzantine
 ├── metrics/                    # classification, fairness, personalization, systems, CIs
 ├── experiments/                # centralized baseline, multi-seed experiment suite
 └── viz/                        # figures for the README
 configs/                        # example run configs
+deploy/                         # Docker Compose: one coordinator, eight school containers
 docs/results/                   # committed reference run (JSON + figures)
 tests/                          # unit, property-based and end-to-end tests
 ```
@@ -262,10 +298,11 @@ tests/                          # unit, property-based and end-to-end tests
 
 ## Roadmap
 
-Phases 1–3 are done: correctness and foundation, tested attacks and
-defenses, and modern algorithms with subgroup fairness. The OULAD loader is
-ready, but its results wait on downloading the dataset. Next is a networked
-deployment with secure aggregation over the wire. See [ROADMAP.md](ROADMAP.md).
+Phases 1–4 are done: correctness and foundation, tested attacks and
+defenses, modern algorithms and subgroup fairness, and a networked deployment
+with secure aggregation over the wire. The OULAD loader is ready, but its
+results wait on downloading the dataset. Phase 5 (presentation) is in
+progress. See [ROADMAP.md](ROADMAP.md).
 
 ---
 

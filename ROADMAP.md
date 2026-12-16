@@ -62,9 +62,9 @@ Goal: every number in the README is defensible.
 
 ## Phase 4: A real distributed system
 
-- [ ] Networked server and school clients as separate processes, with an HTTP/gRPC protocol and a Docker Compose setup for N schools.
-- [ ] Round deadlines, straggler handling, retries, and secure aggregation over the wire.
-- [ ] Observability: structured logs, per-round metrics, experiment tracking.
+- [x] Networked server and school clients as separate processes, with an HTTP/gRPC protocol and a Docker Compose setup for N schools.
+- [x] Round deadlines, straggler handling, retries, and secure aggregation over the wire.
+- [x] Observability: structured logs, per-round metrics, experiment tracking. *(JSON-lines round logs and result files; no external tracking service.)*
 
 ## Phase 5: Presentation
 

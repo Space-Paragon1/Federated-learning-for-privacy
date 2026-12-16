@@ -1,0 +1,40 @@
+# Federated training across containers: one coordinator, eight schools.
+#
+#   make docker-demo           # writes deploy/schools/*.csv, then runs this file
+#
+# Each school container mounts only its own CSV, read-only, and reaches the
+# coordinator over the compose network. Updates travel under secure
+# aggregation, so the coordinator only ever holds masked vectors and their sum.
+# School 7 stalls after sharing its keys whenever it is picked; the coordinator
+# rebuilds its masks from the other schools' Shamir shares and finishes the
+# round. Round logs (JSON lines) and the final result land in deploy/results/.
+
+x-school: &school
+  build: { context: .., dockerfile: Dockerfile }
+  image: fedpriv:latest
+  depends_on:
+    server: { condition: service_healthy }
+  restart: "no"
+
+services:
+  server:
+    build: { context: .., dockerfile: Dockerfile }
+    image: fedpriv:latest
+    command: >
+      serve --clients 8 --rounds 30 --client-frac 0.75 --port 8000 --secure-agg
+      --round-timeout 5 --out /results/result.json --log-file /results/rounds.jsonl
+    volumes: ["./results:/results"]
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/status')"]
+      interval: 2s
+      retries: 15
+
+  school-0: { <<: *school, command: school --server http://server:8000 --client-id 0 --data /data/school.csv, volumes: ["./schools/school_00.csv:/data/school.csv:ro"] }
+  school-1: { <<: *school, command: school --server http://server:8000 --client-id 1 --data /data/school.csv, volumes: ["./schools/school_01.csv:/data/school.csv:ro"] }
+  school-2: { <<: *school, command: school --server http://server:8000 --client-id 2 --data /data/school.csv, volumes: ["./schools/school_02.csv:/data/school.csv:ro"] }
+  school-3: { <<: *school, command: school --server http://server:8000 --client-id 3 --data /data/school.csv, volumes: ["./schools/school_03.csv:/data/school.csv:ro"] }
+  school-4: { <<: *school, command: school --server http://server:8000 --client-id 4 --data /data/school.csv, volumes: ["./schools/school_04.csv:/data/school.csv:ro"] }
+  school-5: { <<: *school, command: school --server http://server:8000 --client-id 5 --data /data/school.csv, volumes: ["./schools/school_05.csv:/data/school.csv:ro"] }
+  school-6: { <<: *school, command: school --server http://server:8000 --client-id 6 --data /data/school.csv, volumes: ["./schools/school_06.csv:/data/school.csv:ro"] }
+  school-7: { <<: *school, command: school --server http://server:8000 --client-id 7 --data /data/school.csv --straggle 6, volumes: ["./schools/school_07.csv:/data/school.csv:ro"] }

@@ -4,6 +4,10 @@ Commands
 --------
   data         generate the synthetic student dataset
   oulad        build the federated OULAD table from the downloaded CSVs
+  serve        run the federated server over HTTP
+  school       run one school as a client process
+  split        write one CSV per school for a networked deployment
+  net-demo     server plus one subprocess per school, locally
   train        run one federated training job (YAML config + flag overrides)
   centralized  train the pooled-data baseline
   experiment   run the full multi-seed experiment suite
@@ -133,6 +137,9 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("data", help="generate synthetic data", add_help=False)
     sub.add_parser("oulad", help="build the OULAD table from downloaded CSVs", add_help=False)
+    for name, text in [("serve", "federated server over HTTP"), ("school", "one school client"),
+                       ("split", "one CSV per school"), ("net-demo", "networked run, locally")]:
+        sub.add_parser(name, help=text, add_help=False)
 
     p_train = sub.add_parser("train", help="run one federated training job")
     _add_train_args(p_train)
@@ -163,6 +170,13 @@ def main(argv: list[str] | None = None) -> None:
     p_p.set_defaults(func=cmd_privacy)
 
     argv = sys.argv[1:] if argv is None else argv
+    net = {"serve": "cmd_serve", "school": "cmd_school", "split": "cmd_split",
+           "net-demo": "cmd_demo"}
+    if argv and argv[0] in net:
+        from fedpriv.net import launch
+
+        getattr(launch, net[argv[0]])(argv[1:])
+        return
     if argv and argv[0] == "oulad":
         from fedpriv.data.oulad import main as oulad_main
 
