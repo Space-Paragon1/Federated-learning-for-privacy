@@ -229,16 +229,19 @@ Test AUROC, 5 seeds, best mechanism per column in bold:
   stay comparable with each other; DP is cheaper than they suggest.
 
 Why the server step decides it, at ε = 4. Noise is the standard deviation
-per model coordinate, averaged over the 30 rounds. The last column is how
-far each final model lands from the same run with the noise switched off:
+per model coordinate, averaged over the 30 rounds. The last two columns
+compare each final model with the same run with the noise switched off: how
+far apart they are, and the angle between their weight vectors. Ranking
+students depends only on the direction of the weights, so the angle is what
+AUROC tracks:
 
 <!-- table:dp_ftrl_noise -->
 
-| Mechanism | σ | Noise on the running sum | Noise per step | Distance from the noise-free model: lr 1 / lr 0.1 / FedAdam |
-| --- | --- | --- | --- | --- |
-| DP-FedAvg, random sampling | 3.38 | 1.26 | 0.34 | 1.03 / 0.22 / 0.69 |
-| DP-FedAvg, fixed rota | 4.49 | 1.68 | 0.45 | 1.72 / 0.38 / 0.92 |
-| DP-FTRL, fixed rota | 8.82 | 1.44 | 0.92 | 2.07 / 0.31 / 0.64 |
+| Mechanism | σ | Noise on the running sum | Noise per step | Distance from the noise-free model: lr 1 / lr 0.1 / FedAdam | Angle between the weights: lr 1 / lr 0.1 / FedAdam |
+| --- | --- | --- | --- | --- | --- |
+| DP-FedAvg, random sampling | 3.38 | 1.26 | 0.34 | 1.03 / 0.22 / 0.69 | 34° / 10° / 19° |
+| DP-FedAvg, fixed rota | 4.49 | 1.68 | 0.45 | 1.72 / 0.38 / 0.92 | 38° / 14° / 25° |
+| DP-FTRL, fixed rota | 8.82 | 1.44 | 0.92 | 2.07 / 0.31 / 0.64 | 49° / 13° / 14° |
 
 <!-- /table:dp_ftrl_noise -->
 
@@ -252,7 +255,9 @@ of the way back to the schools' own optima. Older noise is largely washed
 out, only the latest step's noise survives, and DP-FTRL lands furthest
 from the noise-free model. A smaller step, or FedAdam's momentum, averages
 the steps over several rounds. That is where the lower noise on the running
-sum pays off, and with FedAdam DP-FTRL lands closest of all.
+sum pays off, and with FedAdam DP-FTRL's weights point closest to the
+noise-free model's (14° off, against 19° and 25°). On real data DP-FTRL
+does better still: see the OULAD section below.
 
 ![DP-FTRL against DP-FedAvg](docs/results/figures/dp_ftrl.png)
 
@@ -322,13 +327,56 @@ What carries over from the synthetic results, and what does not:
 
 <!-- /table:oulad_fairness -->
 
+**Without random sampling, DP-FTRL wins on real data,** with all three
+server steps. It is ahead in 11 of the 12 cells below, and the twelfth
+(ε = 8, step 1) is a tie within the CIs:
+
+<!-- table:oulad_dp_ftrl -->
+
+| Server step | Mechanism | ε = 8 | ε = 4 | ε = 2 | ε = 1 |
+| --- | --- | --- | --- | --- | --- |
+| FedAvg step (lr 1)<br><sub>no DP: 0.715</sub> | DP-FedAvg, random sampling | **0.692 ± 0.013** | 0.651 ± 0.043 | 0.576 ± 0.114 | 0.548 ± 0.154 |
+|  | DP-FedAvg, fixed rota | 0.681 ± 0.036 | 0.619 ± 0.100 | 0.574 ± 0.126 | 0.546 ± 0.111 |
+|  | DP-FTRL, fixed rota | 0.688 ± 0.033 | **0.671 ± 0.045** | **0.659 ± 0.036** | **0.649 ± 0.061** |
+| Smaller step (lr 0.1)<br><sub>no DP: 0.716</sub> | DP-FedAvg, random sampling | 0.715 ± 0.006 | 0.711 ± 0.007 | 0.696 ± 0.021 | 0.649 ± 0.063 |
+|  | DP-FedAvg, fixed rota | 0.712 ± 0.006 | 0.702 ± 0.013 | 0.672 ± 0.031 | 0.605 ± 0.071 |
+|  | DP-FTRL, fixed rota | **0.717 ± 0.006** | **0.715 ± 0.006** | **0.707 ± 0.010** | **0.683 ± 0.036** |
+| FedAdam (lr 0.1)<br><sub>no DP: 0.715</sub> | DP-FedAvg, random sampling | 0.699 ± 0.009 | 0.667 ± 0.047 | 0.655 ± 0.041 | 0.649 ± 0.033 |
+|  | DP-FedAvg, fixed rota | 0.695 ± 0.010 | 0.666 ± 0.038 | 0.647 ± 0.036 | 0.618 ± 0.057 |
+|  | DP-FTRL, fixed rota | **0.710 ± 0.004** | **0.705 ± 0.009** | **0.695 ± 0.014** | **0.664 ± 0.018** |
+
+<!-- /table:oulad_dp_ftrl -->
+
+With a step of 0.1, DP-FTRL at ε = 4 matches training without DP (0.715
+against 0.716). At ε = 1 it keeps 0.683, against 0.649 for DP-FedAvg with
+random sampling. Even with the plain step of 1, where it lost on synthetic
+data, it holds 0.649 at ε = 1 against 0.548. The noise is the same as on
+synthetic data, and with a step of 1 DP-FTRL's model again lands furthest
+from the noise-free one. Here, though, the extra distance is mostly in the
+scale of the weights. Their direction is the closest of the three: 45° off,
+against 50° for random sampling and 56° for the rota. On synthetic data it
+was the furthest off (49° against 34° and 38°). So which mechanism wins
+depends on the data, and on this data it is DP-FTRL.
+
+<!-- table:oulad_dp_ftrl_noise -->
+
+| Mechanism | σ | Noise on the running sum | Noise per step | Distance from the noise-free model: lr 1 / lr 0.1 / FedAdam | Angle between the weights: lr 1 / lr 0.1 / FedAdam |
+| --- | --- | --- | --- | --- | --- |
+| DP-FedAvg, random sampling | 3.38 | 1.15 | 0.31 | 1.26 / 0.28 / 0.84 | 50° / 18° / 44° |
+| DP-FedAvg, fixed rota | 4.49 | 1.52 | 0.41 | 1.68 / 0.50 / 1.16 | 56° / 28° / 47° |
+| DP-FTRL, fixed rota | 8.82 | 1.31 | 0.84 | 1.91 / 0.26 / 0.53 | 45° / 14° / 26° |
+
+<!-- /table:oulad_dp_ftrl_noise -->
+
+![DP-FTRL against DP-FedAvg on OULAD](docs/results/oulad/figures/dp_ftrl.png)
+
 Results: [`docs/results/oulad/`](docs/results/oulad/). To reproduce,
 download OULAD from the [UCI repository](https://archive.ics.uci.edu/dataset/349), then:
 
 ```bash
 fedpriv oulad --raw-dir path/to/unzipped --out-dir data/oulad
 fedpriv experiment --data data/oulad/students.csv --out-dir results/oulad \
-  --only centralized fedavg dp_sweep fairness byzantine lira privacy_audit
+  --only centralized fedavg dp_sweep fairness byzantine lira privacy_audit dp_ftrl
 ```
 
 ---
@@ -364,7 +412,7 @@ pip install -e ".[dev]"
 fedpriv train --config configs/dp_fedavg.yaml        # DP-FedAvg at ε = 4
 fedpriv train --config configs/dp_ftrl.yaml          # DP-FTRL on a fixed rota at ε = 4
 fedpriv experiment --quick                           # every experiment, 2 seeds, ~1 min
-fedpriv experiment                                   # reference run: 5 seeds, ~16 min
+fedpriv experiment                                   # reference run: 5 seeds, ~15 min
 pytest                                               # test suite
 ```
 

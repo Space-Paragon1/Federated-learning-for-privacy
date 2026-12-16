@@ -76,7 +76,7 @@ Goal: every number in the README is defensible.
 ## Phase 6: Extensions
 
 - [x] **Demo GIF** of the dashboard's privacy-budget explorer at the top of the README, in light and dark versions, recorded by `make demo-gif`.
-- [x] **DP-FTRL** (Kairouz et al. 2021): privacy without random sampling. Schools join on a fixed public rota, and the server releases noisy running sums through tree aggregation, with restarts and the Honaker estimator. Sensitivity is exact for the schedule and is checked against what the tree releases. Compared with amplified DP-FedAvg and a no-amplification rota baseline under three server steps. Runs behind secure aggregation and over HTTP.
+- [x] **DP-FTRL** (Kairouz et al. 2021): privacy without random sampling. Schools join on a fixed public rota, and the server releases noisy running sums through tree aggregation, with restarts and the Honaker estimator. Sensitivity is exact for the schedule and is checked against what the tree releases. Compared with amplified DP-FedAvg and a no-amplification rota baseline under three server steps, on synthetic data and OULAD. On OULAD it wins with every server step. Runs behind secure aggregation and over HTTP.
 
 ---
 

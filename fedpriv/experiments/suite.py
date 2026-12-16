@@ -418,8 +418,10 @@ def exp_dp_ftrl(ctx: Context) -> None:
     join on a fixed public schedule. For each server step this measures all
     three across the budget sweep, then explains the gap at ε = 4 with the
     exact noise each mechanism puts on the running sum and on each round's
-    step, and the measured distance of each final model from the same
-    training run without noise.
+    step, and how far each final model lands from the same training run
+    without noise: in distance, and in the angle between the two weight
+    vectors. Ranking students depends only on that direction, not on the
+    intercept or the weights' scale, so the angle is what AUROC tracks.
     """
     from fedpriv.fl.sampling import make_rota
     from fedpriv.fl.trainer import _resolve_dp
@@ -468,15 +470,19 @@ def exp_dp_ftrl(ctx: Context) -> None:
             running, step = noise_profile(ctx.rounds, dp.tree_restart if mech == "tree" else 1,
                                           dp.tree_estimator)
         scale = dp.noise_multiplier * dp.clip_norm / denom
-        errors = {}
+        errors, angles = {}, {}
         for server, over in SERVER_STEPS.items():
-            dists = []
+            dists, degs = [], []
             for seed, noisy in zip(ctx.seeds, models[(server, mech)]):
                 clean = run_federated(ctx.dataset(seed), ctx.config(
                     seed, eval_every=ctx.rounds, dp__enabled=True, dp__noise_multiplier=1e-9,
                     dp__clip_norm=1.0, dp__mechanism=mech, **over))
                 dists.append(float(np.linalg.norm(noisy.theta - clean.theta)))
+                w, w0 = noisy.theta[:-1], clean.theta[:-1]   # logistic: last entry is the intercept
+                cos = float(w @ w0 / (np.linalg.norm(w) * np.linalg.norm(w0)))
+                degs.append(float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))))
             errors[server] = mean_ci(dists)[0]
+            angles[server] = mean_ci(degs)[0]
         noise_rows.append({
             "mechanism": mech, "noise_multiplier": dp.noise_multiplier,
             "tree_restart": dp.tree_restart if mech == "tree" else None,
@@ -484,11 +490,13 @@ def exp_dp_ftrl(ctx: Context) -> None:
             "running_std_final": float(scale * running[-1]),
             "step_std_mean": float(scale * np.sqrt((step ** 2).mean())),
             "model_error": errors,
+            "weight_angle_deg": angles,
         })
         print(f"  {mech:8s} σ={dp.noise_multiplier:5.2f}  noise on running sum "
               f"{scale * running.mean():.2f}  per step {scale * np.sqrt((step ** 2).mean()):.2f}"
               "  distance from noise-free model: "
-              + "  ".join(f"{v:.2f}" for v in errors.values()))
+              + "  ".join(f"{v:.2f}" for v in errors.values())
+              + "  weight angle: " + "  ".join(f"{v:.0f}°" for v in angles.values()))
 
     ctx.results["dp_ftrl"] = {
         "epsilons": targets, "mechanisms": DP_MECHANISMS, "servers": servers,

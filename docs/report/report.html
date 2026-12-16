@@ -56,9 +56,9 @@ centralized model (AUROC 0.794 vs 0.795). School-level DP-FedAvg with exact
 RDP accounting costs 0.06 AUROC at &epsilon; = 4 and 0.13 at &epsilon; = 1. A
 one-run canary audit never finds more leakage than the accountant proves.
 Without random sampling, DP-FTRL on a fixed public rota matches amplified
-DP-FedAvg for &epsilon; &ge; 2 when the server uses FedAdam, but loses with a
-plain server step of 1; a smaller server step alone cuts the cost of DP at
-&epsilon; = 4 from 0.06 AUROC to 0.004.
+DP-FedAvg on synthetic data when the server uses FedAdam, and beats it on
+real data with every server step tested. A smaller server step alone cuts
+the cost of DP at &epsilon; = 4 from 0.06 AUROC to 0.004.
 LiRA membership inference stays at chance at low false-positive rates.
 Model replacement by 4 malicious schools drops FedAvg to 0.30 AUROC, while
 every robust aggregator holds at 0.78&ndash;0.79. SCAFFOLD removes client
@@ -325,6 +325,19 @@ audit's lower bound stays at or below 1.99. At &epsilon; = 1, the audit's
 point estimate (1.15) is 0.6 standard errors above the accountant's 1.00:
 sampling noise, and a sign that the accounting is close to tight at small
 &epsilon;.</p>
+<p>Without random sampling, DP-FTRL does better on OULAD than on synthetic
+data. Laid out as in Table&nbsp;2, it leads in 11 of the 12 server-step
+&times; &epsilon; cells (the twelfth, &epsilon; = 8 with a step of 1, is a
+tie), with all three server steps. With a step of 0.1 it matches training
+without DP at &epsilon; = 4 (0.715 against 0.716) and keeps 0.683 at
+&epsilon; = 1, against 0.649 with random sampling. Even with a step of 1 it
+holds 0.649 at &epsilon; = 1, against 0.548. The noise is the same, and with
+a step of 1 its model again lands furthest from the noise-free one. But
+ranking depends only on the direction of the weights, and DP-FTRL&rsquo;s is
+the closest of the three: 45&deg; off, against 50&deg; with random sampling
+and 56&deg; for the rota. On synthetic data it was the furthest off
+(49&deg; against 34&deg; and 38&deg;). Which mechanism wins depends on the
+data.</p>
 
 <h2>7&nbsp;&nbsp;A networked system</h2>
 <p>The coordinator and the schools run as separate processes and talk JSON over
@@ -399,7 +412,7 @@ from the best choice under DP; we kept it so all tables stay comparable.</p>
 </ol>
 <p class="note">Every number in this report comes from
 <code>docs/results/experiment_results.json</code>, produced by
-<code>fedpriv experiment</code> (5 seeds, about 16 minutes on a laptop CPU).</p>
+<code>fedpriv experiment</code> (5 seeds, about 15 minutes on a laptop CPU).</p>
 
 </body>
 </html>

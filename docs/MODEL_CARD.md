@@ -116,7 +116,8 @@ lower bound stays below the accountant at every budget.
   0.1 cuts that to 0.004, so tune the server step before deploying a private
   model. More schools per round also lower the noise per school.
 - If schools cannot be sampled at random, use DP-FTRL with FedAdam
-  (`configs/dp_ftrl.yaml`). With a plain server step of 1 it is worse than
-  DP-FedAvg (see the README).
+  (`configs/dp_ftrl.yaml`). On OULAD it beats DP-FedAvg with every server
+  step tested; on synthetic data, with a plain server step of 1, it is worse
+  (see the README).
 - Subgroup-gap estimates are noisy at this test-set size. Do not read a
   difference smaller than its CI as a real effect.

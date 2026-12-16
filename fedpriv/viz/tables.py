@@ -123,9 +123,12 @@ def dp_ftrl_noise(res: dict) -> str:
     short = ["FedAdam" if "FedAdam" in s else s[s.find("(") + 1:s.rfind(")")] for s in servers]
     rows = [[MECHANISM_NAMES[r["mechanism"]], f"{r['noise_multiplier']:.2f}",
              f"{r['running_std_mean']:.2f}", f"{r['step_std_mean']:.2f}",
-             " / ".join(f"{r['model_error'][s]:.2f}" for s in servers)] for r in ex["rows"]]
+             " / ".join(f"{r['model_error'][s]:.2f}" for s in servers),
+             " / ".join(f"{r['weight_angle_deg'][s]:.0f}°" for s in servers)]
+            for r in ex["rows"]]
     return _table(["Mechanism", "σ", "Noise on the running sum", "Noise per step",
-                   "Distance from the noise-free model: " + " / ".join(short)], rows)
+                   "Distance from the noise-free model: " + " / ".join(short),
+                   "Angle between the weights: " + " / ".join(short)], rows)
 
 
 TABLES: dict[str, Callable[[dict], str]] = {
